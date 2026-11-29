@@ -61,7 +61,7 @@ export async function resolveCompany(request: FastifyRequest, reply: FastifyRepl
       .send(
         buildErrorResponse(
           'Existen errores de validación.',
-          [createError('COMPANY_CODE_REQUIRED', 'El header x-code-company es requerido y debe contener un código válido.', 'x-code-company')],
+          [createError('COMPANY_CODE_REQUIRED', 'El header x-company-code es requerido y debe contener un código válido.', 'x-company-code')],
           request.id,
         ),
       );

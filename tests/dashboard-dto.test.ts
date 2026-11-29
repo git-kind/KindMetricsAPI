@@ -3,14 +3,54 @@ import { createDashboardSchema, dashboardFiltersSchema, duplicateDashboardSchema
 import { createDashboardTabSchema, reorderDashboardTabsSchema } from '../src/Models/Dashboards/DashboardTabDto.js';
 import {
   createDashboardPanelSchema,
+  dashboardPanelResponseSchema,
   dashboardPanelExecutionApiResponseSchema,
   executeDashboardPanelSchema,
+  moveDashboardPanelSchema,
   saveDashboardPanelLayoutSchema,
 } from '../src/Models/Dashboards/DashboardPanelDto.js';
 import { createDashboardProcedureSchema, updateDashboardProcedureSchema } from '../src/Models/DashboardProcedures/DashboardProcedureDto.js';
 import { dashboardProcedurePreviewSchema, dashboardSchemaQuerySchema } from '../src/Models/DashboardMetadata/DashboardMetadataDto.js';
 
 describe('Dashboard DTOs', () => {
+  it('accepts panel responses with half-row heights', () => {
+    const response = dashboardPanelResponseSchema.safeParse({
+        id: 1,
+        guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a',
+        tabId: 1,
+        title: 'Half-height panel',
+        description: null,
+        panelType: 'TEXT',
+        dashboardProcedureGuid: null,
+        procedureParams: null,
+        executionTimeoutSeconds: 30,
+        status: 'ACTIVE',
+        gridX: 0,
+        gridY: 0.5,
+        gridW: 4,
+        gridH: 1.5,
+        minW: 1,
+        minH: 1.5,
+        maxW: null,
+        maxH: null,
+        sortOrder: 0,
+        isCollapsed: false,
+        isLocked: false,
+        isVisible: true,
+        isResizable: true,
+        isDraggable: true,
+        visualizationConfig: null,
+        queryConfig: null,
+        displayConfig: null,
+        version: 1,
+        createdAt: '2026-11-28T00:00:00.000Z',
+        createdBy: 1,
+        updatedAt: null,
+        updatedBy: null,
+      });
+    expect(response.success, JSON.stringify(response.success ? [] : response.error.issues)).toBe(true);
+  });
+
   it('validates Company metadata filters and preview procedure inputs', () => {
     expect(dashboardSchemaQuerySchema.safeParse({ tableName: 'dashboard_panels' }).success).toBe(true);
     expect(dashboardSchemaQuerySchema.safeParse({ tableName: 'panels; DROP TABLE users' }).success).toBe(false);
@@ -179,6 +219,54 @@ describe('Dashboard DTOs', () => {
         ],
       }).success,
     ).toBe(false);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0, gridW: 4, gridH: 1, minH: 1, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0.5, gridW: 4, gridH: 1.5, minH: 1.5, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0, gridW: 4, gridH: 1, minH: 0, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0.25, gridW: 4, gridH: 1.5, minH: 1.5, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0, gridW: 4, gridH: 1, minH: 2, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      saveDashboardPanelLayoutSchema.safeParse({
+        panels: [
+          { guid: 'b6f7a16e-fbd5-4cfb-976c-63b41852fa2a', gridX: 0, gridY: 0, gridW: 4, gridH: 1.25, minH: 1.25, expectedVersion: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts moving panels by half-row increments only', () => {
+    const targetTabGuid = 'f53eb609-29aa-4811-bd3b-187a92661c16';
+    expect(moveDashboardPanelSchema.safeParse({ targetTabGuid, gridX: 0, gridY: 1.5, expectedVersion: 1 }).success).toBe(true);
+    expect(moveDashboardPanelSchema.safeParse({ targetTabGuid, gridX: 0, gridY: 1.25, expectedVersion: 1 }).success).toBe(false);
   });
 
   it('requires an authorized procedure contract for data Panels and permits safe TEXT Panels', () => {

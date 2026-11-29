@@ -40,7 +40,7 @@ describe('Dashboard routes', () => {
       ]);
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs'].get.responses['200']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboards'].get.responses['503']).toBeDefined();
-      expect(openapi.components.securitySchemes.companyCode.name).toBe('x-code-company');
+      expect(openapi.components.securitySchemes.companyCode.name).toBe('x-company-code');
       expect(openapi.paths['/api/v1/dashboards'].get.security).toEqual([{ bearerAuth: [] }]);
 
       const unauthenticated = await app.inject({ method: 'GET', url: '/api/v1/dashboards' });

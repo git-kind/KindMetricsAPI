@@ -6,6 +6,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { validatorCompiler, serializerCompiler, jsonSchemaTransform } from 'fastify-type-provider-zod';
 import { setStoredProcedureLogger } from './Database/SqlExecutor.js';
+import { runWithRequestDatabaseContext } from './Database/RequestDatabaseContext.js';
 import { buildSuccessResponse } from './Helpers/ResponseHelper.js';
 import { handleApiError } from './Middleware/ErrorHandler.js';
 import { registerApiRoutes } from './Routes/ApiRoutes.js';
@@ -66,13 +67,16 @@ export async function buildApp() {
       components: {
         securitySchemes: {
           bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-          companyCode: { type: 'apiKey', in: 'header', name: 'x-code-company' },
+          companyCode: { type: 'apiKey', in: 'header', name: 'x-company-code' },
         },
       },
     },
     transform: jsonSchemaTransform,
   });
   await app.register(swaggerUi, { routePrefix: '/docs' });
+  app.addHook('onRequest', (request, _reply, done) => {
+    runWithRequestDatabaseContext(() => done());
+  });
   app.get('/health', async (request) => buildSuccessResponse({ status: 'ok' }, request.id, 'Servicio saludable.'));
   app.setErrorHandler((error, request, reply) => handleApiError(error, request, reply));
   await registerApiRoutes(app);

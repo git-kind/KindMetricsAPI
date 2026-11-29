@@ -25,7 +25,7 @@ function toProcedure(row: ProcedureRow): DashboardProcedureResponseDto {
     status: row.status as DashboardProcedureResponseDto['status'],
     executionTimeoutSeconds: Number(row.execution_timeout_seconds),
     version: Number(row.version),
-    createdAt: date(row.created_at)!,
+    createdAt: date(row.created_at),
     createdBy: Number(row.created_by),
     updatedAt: date(row.updated_at),
     updatedBy: row.updated_by == null ? null : Number(row.updated_by),

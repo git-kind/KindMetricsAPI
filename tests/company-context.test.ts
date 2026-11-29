@@ -59,7 +59,7 @@ describe('Company context resolution', () => {
 
   it('routes k1ndt3ch to the central database context', async () => {
     const request = {
-      headers: { 'x-code-company': 'k1ndt3ch' },
+      headers: { 'x-company-code': 'k1ndt3ch' },
       principal: { sub: 'user-guid', platformAdmin: true },
       id: 'test-request',
     } as unknown as FastifyRequest;

@@ -26,6 +26,56 @@ const parameterMapping = {
 const visualizationConfig = { schemaVersion: 1 as const, properties: { valueField: 'total_calls' } };
 
 describe('Dashboard Panel Service', () => {
+  it('reports the half-row position migration when a saved layout position is rounded', async () => {
+    const panelsRepository = {
+      saveLayout: vi.fn().mockResolvedValue([{ guid: panelGuid, gridY: 2, gridH: 2, minH: 2 }]),
+    } as unknown as DashboardPanelsRepository;
+    const proceduresRepository = {} as DashboardProcedureRepository;
+    const service = new DashboardPanelsService(panelsRepository, proceduresRepository);
+    const layout = [{ guid: panelGuid, gridX: 0, gridY: 1.5, gridW: 6, gridH: 2, minH: 2, expectedVersion: 1 }];
+
+    await expect(service.saveLayout(company, dashboardGuid, tabGuid, layout, 'user-guid')).rejects.toMatchObject({
+      code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED',
+      statusCode: 503,
+    });
+  });
+
+  it('reports the half-row position migration when a move is rounded by the database', async () => {
+    const panelsRepository = {
+      move: vi.fn().mockResolvedValue({ guid: panelGuid, gridY: 2 }),
+    } as unknown as DashboardPanelsRepository;
+    const proceduresRepository = {} as DashboardProcedureRepository;
+    const service = new DashboardPanelsService(panelsRepository, proceduresRepository);
+
+    await expect(
+      service.move(
+        company,
+        dashboardGuid,
+        tabGuid,
+        panelGuid,
+        { targetTabGuid: tabGuid, gridX: 0, gridY: 1.5, expectedVersion: 1 },
+        'user-guid',
+      ),
+    ).rejects.toMatchObject({
+      code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED',
+      statusCode: 503,
+    });
+  });
+
+  it('requires the half-row migration when the database rounds a fractional panel height', async () => {
+    const panelsRepository = {
+      saveLayout: vi.fn().mockResolvedValue([{ guid: panelGuid, gridH: 2, minH: 1 }]),
+    } as unknown as DashboardPanelsRepository;
+    const proceduresRepository = {} as DashboardProcedureRepository;
+    const service = new DashboardPanelsService(panelsRepository, proceduresRepository);
+    const layout = [{ guid: panelGuid, gridX: 0, gridY: 0, gridW: 6, gridH: 1.5, minH: 1.5, expectedVersion: 1 }];
+
+    await expect(service.saveLayout(company, dashboardGuid, tabGuid, layout, 'user-guid')).rejects.toMatchObject({
+      code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED',
+      statusCode: 503,
+    });
+  });
+
   it('creates a Panel with matching procedure parameter mappings', async () => {
     const panelsRepository = { create: vi.fn().mockResolvedValue({ guid: panelGuid }) } as unknown as DashboardPanelsRepository;
     const proceduresRepository = {

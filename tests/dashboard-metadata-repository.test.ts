@@ -82,14 +82,21 @@ describe('Dashboard metadata repository', () => {
       queryRows: vi.fn().mockResolvedValueOnce([
         { routine_name: 'sp_dash_Central', security_type: 'DEFINER' },
       ]).mockResolvedValueOnce([]),
-      executeReadOnlyProcedureWithMetadata: vi.fn().mockResolvedValue({
-        resultSets: [[]],
-        columns: [],
-      }),
     } as unknown as KindTechDatabaseRepository;
+    const procedureSourceDatabase = {
+      queryRows: vi.fn().mockResolvedValueOnce([
+        { routine_name: 'sp_dash_Central', security_type: 'DEFINER' },
+      ]).mockResolvedValueOnce([]),
+      logConnection: vi.fn(),
+      executeReadOnlyProcedureWithMetadata: vi.fn().mockResolvedValue({
+        resultSets: [[{ total_calls: 10 }]],
+        columns: [{ name: 'total_calls', type: 'INTEGER' }],
+      }),
+    };
     const repository = new DashboardMetadataRepository(
       companyDatabase,
       catalogDatabase,
+      procedureSourceDatabase,
     );
 
     await expect(repository.discoverProcedures(centralCompany)).resolves.toMatchObject([
@@ -99,17 +106,18 @@ describe('Dashboard metadata repository', () => {
 
     expect(companyDatabase.queryRows).not.toHaveBeenCalled();
     expect(companyDatabase.executeReadOnlyProcedureWithMetadata).not.toHaveBeenCalled();
-    expect(catalogDatabase.queryRows).toHaveBeenCalledTimes(2);
-    expect(catalogDatabase.queryRows).toHaveBeenCalledWith(
+    expect(procedureSourceDatabase.queryRows).toHaveBeenCalledTimes(2);
+    expect(procedureSourceDatabase.queryRows).toHaveBeenCalledWith(
       centralCompany,
       expect.stringContaining('information_schema.ROUTINES'),
     );
-    expect(catalogDatabase.executeReadOnlyProcedureWithMetadata).toHaveBeenCalledWith(
+    expect(procedureSourceDatabase.executeReadOnlyProcedureWithMetadata).toHaveBeenCalledWith(
       centralCompany,
       'sp_dash_Central',
       [],
       30,
     );
+    expect(catalogDatabase.queryRows).not.toHaveBeenCalled();
   });
 
   it('persists inferred result columns in the central procedure catalog', async () => {

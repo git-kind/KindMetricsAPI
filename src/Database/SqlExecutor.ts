@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
 import type { FieldPacket, Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { recordDatabaseProcedure } from './RequestDatabaseContext.js';
 
 type SqlExecutor = Pool | PoolConnection;
 
@@ -90,7 +91,12 @@ function mapProcedureFieldType(type: number | undefined): ProcedureResultColumn[
 export function procedureColumnsFromFields(
   fields: FieldPacket[] | FieldPacket[][],
 ): ProcedureResultColumn[] {
-  const firstResultFields = Array.isArray(fields[0]) ? fields[0] : fields as FieldPacket[];
+  const resultFieldSets = Array.isArray(fields[0])
+    ? fields as Array<FieldPacket[] | undefined>
+    : [fields as FieldPacket[]];
+  const firstResultFields = resultFieldSets.find((fieldSet) =>
+    fieldSet?.some((field) => field && typeof field.name === 'string' && field.name.length > 0),
+  ) ?? [];
   return firstResultFields
     .filter((field) => field && typeof field.name === 'string' && field.name.length > 0)
     .map((field) => ({
@@ -117,6 +123,7 @@ export async function callStoredProcedure<T>(
     throw new Error('Invalid stored procedure name');
   }
   logStoredProcedureExecution(executor, procedure);
+  recordDatabaseProcedure(getExecutorConnectionConfig(executor), procedure, args);
   const placeholders = args.map(() => '?').join(',');
   const [result] = await executor.query<RowDataPacket[][]>(
     {
@@ -185,6 +192,7 @@ export async function executeReadOnlyProcedureWithMetadata(
       throw new Error('Invalid dashboard procedure name');
     }
     logStoredProcedureExecution(connection, procedure);
+    recordDatabaseProcedure(getExecutorConnectionConfig(connection), procedure, params);
     const placeholders = params.map(() => '?').join(',');
     const [result, fields] = await connection.query<RowDataPacket[][]>(
       {

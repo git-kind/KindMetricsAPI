@@ -163,6 +163,12 @@ export class DashboardPanelsService {
       const actor = await resolveActorId(userGuid);
       const result = await this.repository.move(company, dashboard, tab, panel, input, actor);
       if (!result) throw new AppError('No fue posible mover el Panel.', { statusCode: 409, code: 'DASHBOARD_PANEL_MOVE_INVALID' });
+      if (result.gridY !== input.gridY) {
+        throw new AppError(
+          'La rutina de movimiento de Panels está desactualizada. Aplica DataBaseScripts/0016-dashboard-panel-half-row-position.sql a la base central KindMetrics y reintenta.',
+          { statusCode: 503, code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED' },
+        );
+      }
       return result;
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -197,10 +203,50 @@ export class DashboardPanelsService {
     }
   }
   async saveLayout(company: CompanyContext, dashboard: string, tab: string, panels: unknown, userGuid: string) {
+    const includesFractionalLayout =
+      Array.isArray(panels) &&
+      panels.some((panel) => {
+        if (typeof panel !== 'object' || panel === null) return false;
+        return (
+          ('gridY' in panel && typeof panel.gridY === 'number' && !Number.isInteger(panel.gridY)) ||
+          ('gridH' in panel && typeof panel.gridH === 'number' && !Number.isInteger(panel.gridH)) ||
+          ('minH' in panel && typeof panel.minH === 'number' && !Number.isInteger(panel.minH))
+        );
+      });
     try {
       const actor = await resolveActorId(userGuid);
-      return await this.repository.saveLayout(company, dashboard, tab, panels, actor);
+      const saved = await this.repository.saveLayout(company, dashboard, tab, panels, actor);
+      if (
+        includesFractionalLayout &&
+        Array.isArray(panels) &&
+        panels.some((panel) => {
+          if (typeof panel !== 'object' || panel === null || !('guid' in panel)) return false;
+          const persisted = saved.find((item) => item.guid === panel.guid);
+          if (!persisted) return true;
+          return (
+            ('gridY' in panel && typeof panel.gridY === 'number' && persisted.gridY !== panel.gridY) ||
+            ('gridH' in panel && typeof panel.gridH === 'number' && persisted.gridH !== panel.gridH) ||
+            ('minH' in panel && typeof panel.minH === 'number' && persisted.minH !== panel.minH)
+          );
+        })
+      ) {
+        throw new AppError(
+          'La rutina de layout de Panels está desactualizada. Aplica DataBaseScripts/0016-dashboard-panel-half-row-position.sql a la base central KindMetrics y reintenta.',
+          { statusCode: 503, code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED' },
+        );
+      }
+      return saved;
     } catch (error) {
+      const sqlMessage =
+        error && typeof error === 'object' && 'sqlMessage' in error && typeof error.sqlMessage === 'string'
+          ? error.sqlMessage
+          : '';
+      if (includesFractionalLayout && sqlMessage.includes('INVALID_DASHBOARD_PANEL_LAYOUT')) {
+        throw new AppError(
+          'La rutina de layout de Panels está desactualizada. Aplica DataBaseScripts/0016-dashboard-panel-half-row-position.sql a la base central KindMetrics y reintenta.',
+          { statusCode: 503, code: 'DASHBOARD_PANEL_LAYOUT_MIGRATION_REQUIRED' },
+        );
+      }
       return persistenceError(error);
     }
   }

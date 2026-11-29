@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { dashboardMetadataController } from '../Controllers/DashboardMetadataController.js';
 import {
   authenticate,
-  requireKindTechDashboardAdmin,
+  requireDashboardAdmin,
   resolveCompany,
   resolveDashboardReadAccess,
 } from '../Middleware/Security.js';
@@ -17,7 +17,7 @@ import {
 } from '../Models/DashboardMetadata/DashboardMetadataDto.js';
 
 const read = [authenticate, resolveCompany, resolveDashboardReadAccess] as const;
-const write = [authenticate, resolveCompany, requireKindTechDashboardAdmin] as const;
+const preview = [authenticate, resolveCompany, requireDashboardAdmin] as const;
 const security = [{ bearerAuth: [], companyCode: [] }];
 const tags = ['Dashboard Metadata'];
 
@@ -43,7 +43,7 @@ export async function dashboardMetadataRoutes(app: FastifyInstance) {
   app.post(
     '/dashboard-metadata/procedures/preview',
     {
-      preHandler: [...write],
+      preHandler: [...preview],
       schema: { tags, security, body: dashboardProcedurePreviewSchema, response: { 200: dashboardProcedurePreviewResponseSchema } },
     },
     (request, reply) => dashboardMetadataController.previewProcedure(request, reply),

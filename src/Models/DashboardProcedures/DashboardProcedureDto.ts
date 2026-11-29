@@ -62,7 +62,7 @@ export const dashboardProcedureResponseSchema = z.object({
   status: z.enum(['PENDING', 'ACTIVE', 'INACTIVE']),
   executionTimeoutSeconds: z.number().int().positive().max(300),
   version: z.number().int().positive().safe(),
-  createdAt: z.string().datetime(),
+  createdAt: z.string().datetime().nullable(),
   createdBy: z.number().int().positive().safe(),
   updatedAt: z.string().datetime().nullable(),
   updatedBy: z.number().int().positive().safe().nullable(),

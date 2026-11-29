@@ -437,7 +437,7 @@ const gridSchema = z
     gridX: z.number().int().min(0).max(12),
     gridY: z.number().int().min(0).max(100_000),
     gridW: z.number().int().min(1).max(12),
-    gridH: z.number().int().min(1).max(100_000),
+    gridH: z.number().min(0.5).max(100_000).multipleOf(0.5),
   })
   .strict()
   .refine((grid) => grid.gridX + grid.gridW <= 12, {
@@ -527,6 +527,7 @@ export const createDashboardPanelSchema = z
   .refine(
     (panel) =>
       panel.gridX + panel.gridW <= 12 &&
+      Number.isInteger(panel.gridH) &&
       panel.gridW >= panel.minW &&
       panel.gridH >= panel.minH &&
       (panel.maxW == null || panel.gridW <= panel.maxW) &&
@@ -593,7 +594,7 @@ export const moveDashboardPanelSchema = z
   .object({
     targetTabGuid: guid,
     gridX: z.number().int().min(0).max(11),
-    gridY: z.number().int().min(0).max(100_000),
+    gridY: z.number().min(0).max(100_000).multipleOf(0.5),
     expectedVersion,
   })
   .strict();
@@ -612,10 +613,17 @@ export const saveDashboardPanelLayoutSchema = z
         z
           .object({
             guid,
-            ...gridSchema.shape,
+            gridX: gridSchema.shape.gridX,
+            gridY: z.number().min(0).max(100_000).multipleOf(0.5),
+            gridW: gridSchema.shape.gridW,
+            gridH: gridSchema.shape.gridH,
+            minH: z.number().min(0.5).multipleOf(0.5).optional(),
             expectedVersion,
           })
-          .strict(),
+          .strict()
+          .refine((panel) => panel.minH === undefined || panel.minH <= panel.gridH, {
+            message: 'El mínimo de altura del Panel no puede superar su altura actual.',
+          }),
       )
       .max(500),
   })
@@ -650,11 +658,11 @@ export const dashboardPanelResponseSchema = z.object({
   executionTimeoutSeconds: z.number().int().positive().max(300),
   status: z.enum(['ACTIVE', 'INACTIVE']),
   gridX: z.number().int().nonnegative().safe(),
-  gridY: z.number().int().nonnegative().safe(),
+  gridY: z.number().nonnegative().max(100_000).multipleOf(0.5),
   gridW: z.number().int().positive().safe(),
-  gridH: z.number().int().positive().safe(),
+  gridH: z.number().positive().max(100_000).multipleOf(0.5),
   minW: z.number().int().positive().safe(),
-  minH: z.number().int().positive().safe(),
+  minH: z.number().positive().max(100_000).multipleOf(0.5),
   maxW: z.number().int().positive().safe().nullable(),
   maxH: z.number().int().positive().safe().nullable(),
   sortOrder: z.number().int().nonnegative().safe(),

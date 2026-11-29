@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AppError } from '../Errors/AppError.js';
 import { buildErrorResponse, createError } from '../Helpers/ResponseHelper.js';
 import type { ApiError } from '../Models/ApiResponse.js';
+import { getLastDatabaseOperation } from '../Database/RequestDatabaseContext.js';
 
 function normalizeErrorCollection(error: unknown): ApiError[] {
   if (error && typeof error === 'object' && 'validation' in error) {
@@ -61,6 +62,48 @@ function safeErrorMetadata(error: unknown): Record<string, string | number> {
 
 export function handleApiError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
   const requestId = request.id;
+
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    error.code === 'FST_ERR_RESPONSE_SERIALIZATION'
+  ) {
+    const operation = getLastDatabaseOperation();
+    const cause = 'cause' in error ? error.cause : undefined;
+    const issues =
+      cause && typeof cause === 'object' && 'issues' in cause && Array.isArray(cause.issues)
+        ? cause.issues
+            .filter((issue): issue is { message?: unknown; path?: unknown } => typeof issue === 'object' && issue !== null)
+            .map((issue) => ({
+              field: Array.isArray(issue.path) ? issue.path.map(String).join('.') : '',
+              message: typeof issue.message === 'string' ? issue.message : 'Valor de respuesta no válido.',
+            }))
+        : [];
+    const message = 'La respuesta generada no cumple el esquema esperado.';
+    const context = {
+      request: {
+        method: request.method,
+        route: request.routeOptions.url ?? null,
+        companyCode: request.company?.code ?? null,
+        applicationUser: request.principal?.sub ?? null,
+      },
+      database: operation?.database ?? null,
+      databaseUser: operation?.databaseUser ?? null,
+      procedureName: operation?.procedureName ?? null,
+      parameters: operation?.parameters ?? [],
+      validationIssues: issues,
+    };
+    request.log.error({ err: error, ...context }, 'Response schema validation failed');
+    reply.code(500).send(
+      buildErrorResponse(
+        message,
+        [createError('RESPONSE_SCHEMA_MISMATCH', message, undefined, context)],
+        requestId,
+      ),
+    );
+    return;
+  }
 
   if (error instanceof AppError) {
     if (error.cause) {

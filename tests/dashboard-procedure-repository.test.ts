@@ -10,6 +10,35 @@ const company: CompanyContext = {
 };
 
 describe('Dashboard procedure repository', () => {
+  it('preserves a null created_at value in procedure responses', async () => {
+    const database = {
+      queryRows: vi.fn().mockResolvedValue([
+        {
+          id: 4,
+          guid: '93aa4067-5f29-46a1-a1e9-86f496ac4527',
+          procedure_name: 'sp_dash_AVG_Calls_Duration',
+          description: null,
+          parameters_schema: { schemaVersion: 1, parameters: [] },
+          result_schema: { schemaVersion: 1, columns: [] },
+          status: 'ACTIVE',
+          execution_timeout_seconds: 30,
+          version: 1,
+          created_at: null,
+          created_by: 42,
+          updated_at: null,
+          updated_by: null,
+          reviewed_by: null,
+          approval_reference: null,
+        },
+      ]),
+    } as unknown as CompanyDatabaseRepository;
+    const repository = new DashboardProcedureRepository(database);
+
+    const [procedure] = await repository.list(company, true);
+
+    expect(procedure?.createdAt).toBeNull();
+  });
+
   it('synchronizes discovered procedures directly without relying on a stale SQL routine', async () => {
     const database = {
       queryRows: vi

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FieldPacket, Pool } from 'mysql2/promise';
-import { callStoredProcedure, procedureColumnsFromFields, setStoredProcedureLogger } from '../src/Database/SqlExecutor.js';
+import { callStoredProcedure, procedureColumnsFromFields, procedureResultSets, setStoredProcedureLogger } from '../src/Database/SqlExecutor.js';
 
 describe('Stored Procedure result metadata', () => {
   it('maps MySQL field packets to dashboard result columns', () => {
@@ -23,6 +23,18 @@ describe('Stored Procedure result metadata', () => {
 
   it('uses the first result set metadata returned from CALL', () => {
     const fields = [
+      [{ name: 'total_calls', type: 8 }],
+      undefined,
+    ] as unknown as FieldPacket[][];
+
+    expect(procedureColumnsFromFields(fields)).toEqual([
+      { name: 'total_calls', type: 'INTEGER' },
+    ]);
+  });
+
+  it('skips empty result-set metadata and uses the first set containing returned columns', () => {
+    const fields = [
+      [],
       [{ name: 'total_calls', type: 8 }],
       undefined,
     ] as unknown as FieldPacket[][];

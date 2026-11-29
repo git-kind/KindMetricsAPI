@@ -4,6 +4,7 @@ import { AppError } from '../Errors/AppError.js';
 import type { DashboardSchemaQueryDto } from '../Models/DashboardMetadata/DashboardMetadataDto.js';
 import { CompanyDatabaseRepository } from './CompanyDatabaseRepository.js';
 import { KindTechDatabaseRepository } from './KindTechDatabaseRepository.js';
+import { DashboardProcedureSourceRepository } from './DashboardProcedures/DashboardProcedureSourceRepository.js';
 
 type MetadataRow = RowDataPacket & Record<string, unknown>;
 
@@ -58,6 +59,7 @@ export class DashboardMetadataRepository {
   constructor(
     private readonly companyDatabase = new CompanyDatabaseRepository(),
     private readonly catalogDatabase = new KindTechDatabaseRepository(),
+    private readonly procedureSourceDatabase = new DashboardProcedureSourceRepository(),
   ) {}
 
   private metadataDatabase(company: CompanyContext) {
@@ -152,7 +154,9 @@ export class DashboardMetadataRepository {
   }
 
   async discoverProcedures(company: CompanyContext) {
-    const database = this.metadataDatabase(company);
+    const database = company.code?.toLowerCase() === 'k1ndt3ch'
+      ? this.procedureSourceDatabase
+      : this.companyDatabase;
     const routineRows = await database.queryRows<MetadataRow>(
       company,
       `SELECT ROUTINE_NAME AS routine_name, SECURITY_TYPE AS security_type
@@ -201,7 +205,9 @@ export class DashboardMetadataRepository {
   }
 
   async inspectProcedure(company: CompanyContext, procedureName: string, requestId?: string) {
-    const database = this.metadataDatabase(company);
+    const database = company.code?.toLowerCase() === 'k1ndt3ch'
+      ? this.procedureSourceDatabase
+      : this.companyDatabase;
     await database.logConnection(company, 'Inspecting dashboard procedure', requestId);
     const procedures = await this.discoverProcedures(company);
     return procedures.find((procedure) => procedure.procedureName === procedureName);
@@ -242,7 +248,7 @@ export class DashboardMetadataRepository {
 
   async previewProcedure(company: CompanyContext, procedureName: string, values: readonly (string | number | null | Buffer)[], timeoutSeconds: number) {
     if (company.code?.toLowerCase() === 'k1ndt3ch') {
-      return this.catalogDatabase.executeReadOnlyProcedureWithMetadata(
+      return this.procedureSourceDatabase.executeReadOnlyProcedureWithMetadata(
         company,
         procedureName,
         values,
