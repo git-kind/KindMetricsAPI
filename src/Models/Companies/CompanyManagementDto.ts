@@ -96,7 +96,7 @@ export const companyManagementAccessResponseSchema = z.object({
   success: z.boolean(),
   message: z.string(),
   data: z.object({
-    perfil: z.enum(['Admin', 'Visor']),
+    perfil: z.enum(['Admin', 'Editor', 'Visor']),
     canManage: z.boolean(),
   }).nullable(),
   errors: z.array(apiErrorSchema),

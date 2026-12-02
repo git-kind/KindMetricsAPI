@@ -39,7 +39,7 @@ export async function authRoutes(app: FastifyInstance) {
         .code(401)
         .send(buildErrorResponse('Credenciales inválidas.', [createError('INVALID_CREDENTIALS', 'El correo o la contraseña son incorrectos.')], request.id));
     }
-    const token = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'access' }, { expiresIn: '15m' });
+    const token = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'access' }, { expiresIn: '20m' });
     const refreshToken = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'refresh' }, { expiresIn: '30d' });
     reply.setCookie('refreshToken', refreshToken, {
       httpOnly: true,
@@ -51,7 +51,7 @@ export async function authRoutes(app: FastifyInstance) {
     const payload: LoginResponseDto = {
       accessToken: token,
       tokenType: 'Bearer',
-      expiresIn: 900,
+      expiresIn: 1200,
       user: { guid: user.sub, email: user.email, name: user.name, platformAdmin: user.platformAdmin },
     };
     return reply.code(200).send(buildSuccessResponse(payload, request.id, 'Inicio de sesión exitoso.'));
@@ -145,7 +145,7 @@ export async function authRoutes(app: FastifyInstance) {
         .send(buildErrorResponse('No autorizado.', [createError('UNAUTHORIZED', 'La sesión expiró. Inicia sesión nuevamente.')], request.id));
     }
 
-    const accessToken = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'access' }, { expiresIn: '15m' });
+    const accessToken = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'access' }, { expiresIn: '20m' });
     const rotatedRefreshToken = app.jwt.sign({ sub: user.sub, platformAdmin: user.platformAdmin, tokenType: 'refresh' }, { expiresIn: '30d' });
     reply.setCookie('refreshToken', rotatedRefreshToken, {
       httpOnly: true,
@@ -159,7 +159,7 @@ export async function authRoutes(app: FastifyInstance) {
         {
           accessToken,
           tokenType: 'Bearer',
-          expiresIn: 900,
+          expiresIn: 1200,
           user: {
             guid: user.sub,
             email: user.email,
