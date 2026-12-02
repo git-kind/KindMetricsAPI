@@ -263,6 +263,21 @@ describe('Dashboard DTOs', () => {
     ).toBe(false);
   });
 
+  it('accepts half-row gridY when creating a panel', () => {
+    const panel = {
+      title: 'Notes',
+      panelType: 'TEXT',
+      gridX: 0,
+      gridY: 0.5,
+      gridW: 6,
+      gridH: 2,
+      visualizationConfig: { schemaVersion: 1, properties: { content: 'Notes' } },
+    };
+
+    expect(createDashboardPanelSchema.safeParse(panel).success).toBe(true);
+    expect(createDashboardPanelSchema.safeParse({ ...panel, gridY: 0.25 }).success).toBe(false);
+  });
+
   it('accepts moving panels by half-row increments only', () => {
     const targetTabGuid = 'f53eb609-29aa-4811-bd3b-187a92661c16';
     expect(moveDashboardPanelSchema.safeParse({ targetTabGuid, gridX: 0, gridY: 1.5, expectedVersion: 1 }).success).toBe(true);
@@ -439,6 +454,8 @@ describe('Dashboard DTOs', () => {
           pieType: 'donut',
           sliceSorting: 'descending',
           pieLabels: ['name', 'percent'],
+          labelPosition: 'inside',
+          legendPosition: 'right',
           tooltipMode: 'all',
           tooltipMaxWidth: 320,
           legend: true,

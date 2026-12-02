@@ -313,6 +313,8 @@ const visualizationPropertiesSchemas = {
         .array(z.enum(['name', 'value', 'percent']))
         .max(3)
         .optional(),
+      labelPosition: z.enum(['inside', 'outside']).optional(),
+      legendPosition: z.enum(['top', 'bottom', 'left', 'right']).optional(),
       tooltipMode: z.enum(['single', 'all', 'hidden']).optional(),
       tooltipMaxWidth: z.number().int().min(100).max(1_000).optional(),
       legend: z.boolean().optional(),
@@ -435,7 +437,7 @@ const procedureAssociationSchema = (panel: { panelType: string; dashboardProcedu
 const gridSchema = z
   .object({
     gridX: z.number().int().min(0).max(12),
-    gridY: z.number().int().min(0).max(100_000),
+    gridY: z.number().min(0).max(100_000).multipleOf(0.5),
     gridW: z.number().int().min(1).max(12),
     gridH: z.number().min(0.5).max(100_000).multipleOf(0.5),
   })

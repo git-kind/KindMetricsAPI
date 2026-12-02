@@ -126,6 +126,8 @@ describe('CompanyDatabaseInitializer', () => {
     expect(procedureUpdate).not.toContain('DASHBOARD_PROCEDURE_REVIEW_REQUIRED');
     expect(panelCreate).toContain("NOT REGEXP '^[A-Z][A-Z0-9_]{0,39}$'");
     expect(panelCreate).not.toContain("'TIME_SERIES'");
+    expect(panelCreate).toContain('v_y DECIMAL(8,1) UNSIGNED');
+    expect(panelCreate).toContain("$.gridY' RETURNING DECIMAL(8,1)");
     expect(panelUpdate).toContain("NOT REGEXP '^[A-Z][A-Z0-9_]{0,39}$'");
     expect(panelUpdate).not.toContain("'TIME_SERIES'");
     expect(endMock).toHaveBeenCalledOnce();

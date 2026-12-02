@@ -21,6 +21,7 @@ const migrationFiles = [
   '0011-dashboard-dummy-panels.sql',
   '0012-dashboard-procedure-id-auto-increment.sql',
   '0013-dashboard-tab-id-auto-increment.sql',
+  '0017-dashboard-panel-create-half-row-position.sql',
 ];
 
 export interface CompanyDatabaseInitializationConfig {
