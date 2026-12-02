@@ -19,7 +19,10 @@ function validationErrors(error: { issues: { message: string; path: PropertyKey[
 }
 
 export async function userCompanyAccessRoutes(app: FastifyInstance) {
-  const adminHooks = [authenticate, requireCompanyManagementProfile(['Admin'])];
+  const adminHooks = [
+    authenticate,
+    requireCompanyManagementProfile(['Admin']),
+  ];
 
   app.get(
     '/companies/management/user-access',

@@ -10,7 +10,7 @@ type UserRow = {
   guid: string;
   name: string;
   email: string;
-  perfil: 'Admin' | 'Visor';
+  perfil: 'Admin' | 'Editor' | 'Visor';
   companyIds: number[] | string | null;
 };
 

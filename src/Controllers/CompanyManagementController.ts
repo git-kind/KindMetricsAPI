@@ -33,12 +33,16 @@ function validationErrors(error: { issues: { message: string; path: PropertyKey[
 
 export async function companyManagementRoutes(app: FastifyInstance) {
   const readHooks = [authenticate, requireCompanyManagementProfile(['Admin', 'Visor'])];
+  const profileHooks = [
+    authenticate,
+    requireCompanyManagementProfile(['Admin', 'Editor', 'Visor']),
+  ];
   const adminHooks = [authenticate, requireCompanyManagementProfile(['Admin'])];
 
   app.get(
     '/companies/management/access',
     {
-      preHandler: readHooks,
+      preHandler: profileHooks,
       schema: {
         tags: ['Company management'],
         response: {

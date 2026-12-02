@@ -7,7 +7,7 @@ type ManagedUserRow = RowDataPacket & {
   id: number;
   name: string;
   email: string;
-  perfil: 'Admin' | 'Visor';
+  perfil: 'Admin' | 'Editor' | 'Visor';
 };
 
 type EmailTakenRow = RowDataPacket & {
@@ -45,7 +45,7 @@ export async function isManagedUserEmailTaken(
 export async function createManagedUser(input: {
   nombre: string;
   email: string;
-  perfil: 'Admin' | 'Visor';
+  perfil: 'Admin' | 'Editor' | 'Visor';
   passwordHash: string;
 }): Promise<ManagedUserDto | undefined> {
   const [row] = await callRows<ManagedUserRow>('sp_user_management_create', [
@@ -65,7 +65,7 @@ export async function updateManagedUser(
   input: {
     nombre?: string;
     email?: string;
-    perfil?: 'Admin' | 'Visor';
+    perfil?: 'Admin' | 'Editor' | 'Visor';
     passwordHash?: string;
   },
 ): Promise<ManagedUserDto | undefined> {

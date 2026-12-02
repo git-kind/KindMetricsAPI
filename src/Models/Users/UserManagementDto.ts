@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const userManagementProfileSchema = z.enum(['Admin', 'Visor']);
+export const userManagementProfileSchema = z.enum(['Admin', 'Editor', 'Visor']);
 
 export const userManagementIdParamsSchema = z.object({
   id: z.coerce.number().int().positive().safe(),
@@ -40,5 +40,5 @@ export interface ManagedUserDto {
   id: number;
   nombre: string;
   email: string;
-  perfil: 'Admin' | 'Visor';
+  perfil: 'Admin' | 'Editor' | 'Visor';
 }
