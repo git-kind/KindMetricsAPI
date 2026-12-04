@@ -63,7 +63,7 @@ export class DashboardProceduresService {
             parameters: procedure.parameters.map((parameter) => ({
               name: parameter.name,
               type: parameter.type,
-              required: true,
+              required: parameter.name.toLowerCase() !== 'p_scope_id',
             })),
           };
           try {

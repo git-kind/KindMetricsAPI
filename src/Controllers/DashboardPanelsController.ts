@@ -87,6 +87,7 @@ export class DashboardPanelsController {
           input.data.filters,
           request.principal!.sub,
           input.data.panelName ?? panelGuid!,
+          input.data.scope_id ?? input.data.dataScopeId,
         );
       } catch (error) {
         const errorCode = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'UNEXPECTED_ERROR';

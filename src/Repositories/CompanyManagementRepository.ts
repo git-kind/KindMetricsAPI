@@ -3,6 +3,7 @@ import type { RowDataPacket } from 'mysql2';
 import { AppError } from '../Errors/AppError.js';
 import type { CompanyManagementDto } from '../Models/Companies/CompanyManagementDto.js';
 import { companyCredentialService } from '../Services/CompanyCredentialService.js';
+import { companyDatabaseInitializer } from '../Services/CompanyDatabaseInitializer.js';
 import { callRows } from './StoredProcedures/ProcedureExecutor.js';
 
 type CompanyRow = RowDataPacket & {
@@ -309,6 +310,25 @@ export async function provisionCompanyDatabase(
       statusCode: 404,
       code: 'COMPANY_NOT_FOUND',
     });
+  }
+
+  try {
+    await companyDatabaseInitializer.initialize({
+      database: input.database_name,
+      username: input.database_user,
+      password: input.database_password,
+      scopeCode: provisionedCompany.code,
+      scopeName: provisionedCompany.name,
+    });
+  } catch (error) {
+    throw new AppError(
+      'No fue posible inicializar la base de datos de la empresa; permanece inactiva para permitir reintentar el aprovisionamiento.',
+      {
+        statusCode: 503,
+        code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
+        cause: error,
+      },
+    );
   }
 
   try {

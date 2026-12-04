@@ -162,15 +162,24 @@ describe('Company provisioning', () => {
         'kindmetrics_app',
       ],
     );
-    expect(initializeMock).not.toHaveBeenCalled();
+    expect(initializeMock).toHaveBeenCalledWith({
+      database: 'empresa_01',
+      username: 'empresa_user',
+      password: 'plaintext-password',
+      scopeCode: 'EMP',
+      scopeName: 'Empresa',
+    });
     expect(callRowsMock).toHaveBeenLastCalledWith(
       'sp_company_management_update',
       [8, JSON.stringify({ estado: 'activo' }), null],
     );
+    expect(initializeMock.mock.invocationCallOrder[0]).toBeLessThan(
+      callRowsMock.mock.invocationCallOrder[1]!,
+    );
     expect(encryptMock).toHaveBeenCalledWith('plaintext-password');
   });
 
-  it('does not install tenant migrations when provisioning the database', async () => {
+  it('initializes tenant scopes before activating the database', async () => {
     process.env.MYSQL_USER = 'kindmetrics_app';
     const activeCompany = {
       id: 8,
@@ -195,7 +204,46 @@ describe('Company provisioning', () => {
       database_password: 'plaintext-password',
     })).resolves.toMatchObject({ id: 8, estado: 'activo' });
 
-    expect(initializeMock).not.toHaveBeenCalled();
+    expect(initializeMock).toHaveBeenCalledWith({
+      database: 'empresa_01',
+      username: 'empresa_user',
+      password: 'plaintext-password',
+      scopeCode: 'EMP',
+      scopeName: 'Empresa',
+    });
+    expect(initializeMock.mock.invocationCallOrder[0]).toBeLessThan(
+      callRowsMock.mock.invocationCallOrder[1]!,
+    );
+  });
+
+  it('keeps the company inactive when tenant initialization fails', async () => {
+    process.env.MYSQL_USER = 'kindmetrics_app';
+    const companyRow = {
+      id: 8,
+      guid: 'c7d4a114-40f8-4a19-90f2-8ad590baf3a9',
+      name: 'Empresa',
+      code: 'EMP',
+      razon_social: 'Empresa S.A.',
+      rfc: null,
+      direccion: null,
+      telefono: null,
+      created_at: new Date('2026-10-22T00:00:00.000Z'),
+      estado: 'inactivo',
+      status: 'INACTIVE',
+    };
+    callRowsMock.mockResolvedValueOnce([companyRow]);
+    initializeMock.mockRejectedValueOnce(new Error('Migration failed'));
+
+    await expect(provisionCompanyDatabase(8, {
+      database_name: 'empresa_01',
+      database_user: 'empresa_user',
+      database_password: 'plaintext-password',
+    })).rejects.toMatchObject({
+      code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
+      statusCode: 503,
+    });
+
+    expect(callRowsMock).toHaveBeenCalledOnce();
   });
 
   it('rejects reusing the KindMetrics account as the tenant account', async () => {

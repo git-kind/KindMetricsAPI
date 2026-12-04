@@ -64,6 +64,8 @@ describe('CompanyDatabaseInitializer', () => {
       database: 'tenant_db',
       username: 'tenant_user',
       password: 'tenant-password',
+      scopeCode: 'TENANT',
+      scopeName: 'Tenant Company',
     });
 
     expect(createConnectionMock).toHaveBeenCalledWith({
@@ -89,10 +91,15 @@ describe('CompanyDatabaseInitializer', () => {
       'CREATE PROCEDURE sp_dashboard_procedure_sync_no_parameter',
       'CREATE PROCEDURE sp_dashboard_procedure_result_schema_sync',
       'CREATE PROCEDURE sp_dashboard_procedure_create',
+      'CREATE TABLE IF NOT EXISTS `data_scopes`',
+      'CREATE TABLE IF NOT EXISTS `user_data_scope_access`',
+      'CREATE TRIGGER IF NOT EXISTS `trg_data_scopes_prevent_internal_delete`',
+      'CREATE PROCEDURE `km_migration_seed_internal_data_scope`()',
     ];
     const statementIndexes = expectedMigrationStatements.map((expected) => statements.findIndex((statement) => statement.includes(expected)));
     expect(statementIndexes.every((index) => index >= 0)).toBe(true);
     expect(statementIndexes).toEqual([...statementIndexes].sort((a, b) => a - b));
+    expect(statements).toContain('SET @data_scope_company_code = ?, @data_scope_company_name = ?');
     const procedureCreate = statements.find((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_procedure_create'));
     const procedureUpdate = statements.find((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_procedure_update'));
     const panelCreate = [...statements].reverse().find((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_panel_create'));
@@ -107,12 +114,16 @@ describe('CompanyDatabaseInitializer', () => {
         statement.includes('ALTER TABLE dashboard_tabs') &&
         statement.includes('MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'),
     );
-    expect(statements.indexOf(panelCreate!)).toBeGreaterThan(statementIndexes[statementIndexes.length - 1]!);
+    const dataScopesCreate = statements.findIndex((statement) =>
+      statement.includes('CREATE TABLE IF NOT EXISTS `data_scopes`'),
+    );
+    expect(dataScopesCreate).toBeGreaterThan(statements.indexOf(panelCreate!));
     expect(procedureIdMigration).toBeDefined();
     expect(tabIdMigration).toBeDefined();
-    expect(statements.indexOf(procedureIdMigration!)).toBeGreaterThan(statementIndexes[statementIndexes.length - 1]!);
+    expect(statements.indexOf(procedureIdMigration!)).toBeLessThan(dataScopesCreate);
     expect(statements.indexOf(procedureIdMigration!)).toBeGreaterThan(statements.indexOf(panelCreate!));
     expect(statements.indexOf(tabIdMigration!)).toBeGreaterThan(statements.indexOf(procedureIdMigration!));
+    expect(statements.indexOf(tabIdMigration!)).toBeLessThan(dataScopesCreate);
     expect(panelCreate).toContain("v_procedure_id IS NOT NULL AND");
     expect(panelCreate).not.toContain("v_procedure_id IS NULL OR JSON_TYPE(JSON_EXTRACT(p_payload, '$.procedureParams'))");
     expect(panelUpdate).toContain("v_procedure_id IS NULL");
@@ -142,6 +153,8 @@ describe('CompanyDatabaseInitializer', () => {
         database: 'tenant_db',
         username: 'tenant_user',
         password: 'tenant-password',
+        scopeCode: 'TENANT',
+        scopeName: 'Tenant Company',
       }),
     ).rejects.toMatchObject({
       code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',

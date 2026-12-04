@@ -80,6 +80,14 @@ describe('Dashboard DTOs', () => {
     ).toBe(false);
   });
 
+  it('accepts a nullable scope_id and rejects conflicting scope parameter aliases', () => {
+    expect(executeDashboardPanelSchema.parse({ scope_id: null }).scope_id).toBeNull();
+    expect(executeDashboardPanelSchema.parse({ scope_id: '42' }).scope_id).toBe('42');
+    expect(executeDashboardPanelSchema.parse({ dataScopeId: '42' }).dataScopeId).toBe('42');
+    expect(executeDashboardPanelSchema.safeParse({ scope_id: '42', dataScopeId: '42' }).success).toBe(false);
+    expect(executeDashboardPanelSchema.safeParse({ scope_id: 'not-an-id' }).success).toBe(false);
+  });
+
   it('accepts only dashboard properties on create', () => {
     expect(createDashboardSchema.safeParse({ name: ' Overview ', tags: [' ops '] }).data).toEqual({
       name: 'Overview',

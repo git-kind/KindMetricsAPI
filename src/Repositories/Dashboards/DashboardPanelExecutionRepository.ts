@@ -1,7 +1,9 @@
 import type { RowDataPacket } from 'mysql2';
+import { AppError } from '../../Errors/AppError.js';
 import type { CompanyContext } from '../../Models/Common.js';
 import type { ProcedureResultColumn } from '../../Database/SqlExecutor.js';
 import { CompanyDatabaseRepository, type ProcedureParameter } from '../CompanyDatabaseRepository.js';
+import { DashboardDataScopesRepository } from './DashboardDataScopesRepository.js';
 import { KindTechDatabaseRepository } from '../KindTechDatabaseRepository.js';
 
 export type DashboardPanelExecutionConfig = {
@@ -27,6 +29,7 @@ export class DashboardPanelExecutionRepository {
   constructor(
     private readonly catalogDatabase = new KindTechDatabaseRepository(),
     private readonly companyDatabase = new CompanyDatabaseRepository(),
+    private readonly dataScopesRepository = new DashboardDataScopesRepository(),
   ) {}
 
   async getConfig(company: CompanyContext, dashboardGuid: string, tabGuid: string, panelGuid: string) {
@@ -51,6 +54,71 @@ export class DashboardPanelExecutionRepository {
       panelTimeoutSeconds: Number(row.panel_timeout_seconds ?? 30),
       procedureTimeoutSeconds: row.procedure_timeout_seconds == null ? null : Number(row.procedure_timeout_seconds),
     } satisfies DashboardPanelExecutionConfig;
+  }
+
+  async assertDataScopeAuthorized(
+    company: CompanyContext,
+    dataScopeId: string | number,
+    userGuid: string,
+  ): Promise<void> {
+    let activeReseller: boolean;
+    try {
+      activeReseller = await this.dataScopesRepository.isActiveResellerForCompany(company, dataScopeId);
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR') {
+        throw new AppError('La base central requiere la migración 0019-dashboard-data-scopes.sql.', {
+          statusCode: 503,
+          code: 'DASHBOARD_DATA_SCOPES_MIGRATION_REQUIRED',
+          cause: error,
+        });
+      }
+      throw error;
+    }
+    if (!activeReseller) {
+      throw new AppError('El reseller seleccionado no pertenece a la Company o está inactivo.', {
+        statusCode: 403,
+        code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+      });
+    }
+
+    let rows: RowDataPacket[];
+    try {
+      rows = await this.companyDatabase.queryRows<RowDataPacket>(
+        company,
+        `SELECT ds.id
+         FROM data_scopes AS ds
+         LEFT JOIN user_data_scope_access AS usa
+           ON usa.data_scope_id = ds.id
+          AND usa.user_guid = ?
+          AND usa.status = 'ACTIVE'
+         WHERE ds.id = ?
+           AND ds.status = 'ACTIVE'
+           AND (
+             ds.type = 'INTERNAL'
+             OR (ds.type = 'RESELLER' AND usa.user_guid IS NOT NULL)
+           )
+         LIMIT 1`,
+        [userGuid, dataScopeId],
+      );
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR') {
+        throw new AppError('La base de datos de la empresa requiere las migraciones de Data Scopes.', {
+          statusCode: 503,
+          code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
+          cause: error,
+        });
+      }
+      throw error;
+    }
+
+    if (rows.length === 0) {
+      throw new AppError('El usuario no tiene acceso al ámbito de datos solicitado.', {
+        statusCode: 403,
+        code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+      });
+    }
   }
 
   async execute(

@@ -12,6 +12,8 @@ import { dashboardTabsRoutes } from './DashboardTabsRoutes.js';
 import { dashboardPanelsRoutes } from './DashboardPanelsRoutes.js';
 import { dashboardProceduresRoutes } from './DashboardProceduresRoutes.js';
 import { dashboardMetadataRoutes } from './DashboardMetadataRoutes.js';
+import { dashboardResourcesRoutes } from './DashboardResourcesRoutes.js';
+import { dashboardDataScopesRoutes } from './DashboardDataScopesRoutes.js';
 
 const apiPrefix = '/api/v1';
 
@@ -46,4 +48,6 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
   await app.register(dashboardPanelsRoutes, { prefix: apiPrefix });
   await app.register(dashboardProceduresRoutes, { prefix: apiPrefix });
   await app.register(dashboardMetadataRoutes, { prefix: apiPrefix });
+  await app.register(dashboardResourcesRoutes, { prefix: apiPrefix });
+  await app.register(dashboardDataScopesRoutes, { prefix: apiPrefix });
 }

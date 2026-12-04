@@ -115,6 +115,46 @@ describe('Dashboard Panel Service', () => {
     expect(panelsRepository.create).toHaveBeenCalledWith(company, dashboardGuid, tabGuid, input, 11);
   });
 
+  it('creates a Panel without mapping the automatically injected data scope parameter', async () => {
+    const panelsRepository = { create: vi.fn().mockResolvedValue({ guid: panelGuid }) } as unknown as DashboardPanelsRepository;
+    const proceduresRepository = {
+      get: vi.fn().mockResolvedValue({
+        status: 'ACTIVE',
+        parametersSchema: {
+          schemaVersion: 1,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', required: true },
+            { name: 'p_date_from', type: 'DATETIME', required: true },
+            { name: 'p_date_to', type: 'DATETIME', required: true },
+            { name: 'p_scope_id', type: 'INTEGER', required: false },
+          ],
+        },
+      }),
+    } as unknown as DashboardProcedureRepository;
+    const service = new DashboardPanelsService(panelsRepository, proceduresRepository);
+    const input = createDashboardPanelSchema.parse({
+      title: 'Calls',
+      panelType: 'NUMBER',
+      dashboardProcedureGuid: procedureGuid,
+      procedureParams: {
+        schemaVersion: 1,
+        parameters: [
+          { name: 'p_tenant', type: 'STRING', source: 'STATIC', value: 'All', required: true },
+          { name: 'p_date_from', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateFrom', required: true },
+          { name: 'p_date_to', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateTo', required: true },
+        ],
+      },
+      visualizationConfig: { schemaVersion: 1, properties: { valueField: 'Total Calls' } },
+      gridX: 0,
+      gridY: 0,
+      gridW: 6,
+      gridH: 4,
+    });
+
+    await expect(service.create(company, dashboardGuid, tabGuid, input, 'user-guid')).resolves.toEqual({ guid: panelGuid });
+    expect(panelsRepository.create).toHaveBeenCalledWith(company, dashboardGuid, tabGuid, input, 11);
+  });
+
   it('creates and updates a Dummy data Panel without a procedure', async () => {
     const dummyVisualizationConfig = {
       schemaVersion: 1 as const,

@@ -34,6 +34,15 @@ describe('Dashboard procedures service', () => {
           ],
         },
         {
+          procedureName: 'sp_dash_with_scope',
+          securityType: 'INVOKER',
+          executable: true,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', mode: 'IN', ordinalPosition: 1 },
+            { name: 'p_scope_id', type: 'INTEGER', mode: 'IN', ordinalPosition: 2 },
+          ],
+        },
+        {
           procedureName: 'sp_dash_with_output',
           securityType: 'INVOKER',
           executable: false,
@@ -52,6 +61,7 @@ describe('Dashboard procedures service', () => {
       list: vi.fn().mockResolvedValue([
         { procedureName: 'sp_dash_no_args', status: 'ACTIVE' },
         { procedureName: 'sp_dash_with_args', status: 'ACTIVE' },
+        { procedureName: 'sp_dash_with_scope', status: 'ACTIVE' },
         { procedureName: 'sp_dash_with_output', status: 'ACTIVE' },
         { procedureName: 'sp_dash_definer', status: 'ACTIVE' },
         { procedureName: 'sp_dash_other_company_only', status: 'ACTIVE' },
@@ -61,7 +71,7 @@ describe('Dashboard procedures service', () => {
 
     const result = await service.list(company, 'user-guid');
 
-    expect(repository.syncDiscoveredProcedure).toHaveBeenCalledTimes(3);
+    expect(repository.syncDiscoveredProcedure).toHaveBeenCalledTimes(4);
     expect(repository.syncDiscoveredProcedure).toHaveBeenCalledWith(
       company,
       'sp_dash_no_args',
@@ -85,6 +95,18 @@ describe('Dashboard procedures service', () => {
     );
     expect(repository.syncDiscoveredProcedure).toHaveBeenCalledWith(
       company,
+      'sp_dash_with_scope',
+      {
+        schemaVersion: 1,
+        parameters: [
+          { name: 'p_tenant', type: 'STRING', required: true },
+          { name: 'p_scope_id', type: 'INTEGER', required: false },
+        ],
+      },
+      42,
+    );
+    expect(repository.syncDiscoveredProcedure).toHaveBeenCalledWith(
+      company,
       'sp_dash_definer',
       {
         schemaVersion: 1,
@@ -96,6 +118,7 @@ describe('Dashboard procedures service', () => {
     expect(result.map((procedure) => procedure.procedureName)).toEqual([
       'sp_dash_no_args',
       'sp_dash_with_args',
+      'sp_dash_with_scope',
       'sp_dash_definer',
     ]);
   });

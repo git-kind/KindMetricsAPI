@@ -4,6 +4,16 @@ const guid = z.string().uuid();
 const expectedVersion = z.number().int().positive().max(4_294_967_295).safe();
 const panelType = z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/);
 const secretKey = /password|passwd|secret|token|credential|private.?key|api.?key/i;
+const scopeIdSchema = z.union([
+  z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  z
+    .string()
+    .regex(/^[1-9]\d{0,19}$/)
+    .refine(
+      (value) => /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= 18_446_744_073_709_551_615n,
+      'El ámbito de datos no es válido.',
+    ),
+]);
 
 function validConfig(value: unknown): boolean {
   let serialized: string;
@@ -466,11 +476,17 @@ export const dashboardPanelListQuerySchema = z.object({
 export const executeDashboardPanelSchema = z
   .object({
     panelName: z.string().trim().min(1).max(160).optional(),
+    scope_id: scopeIdSchema.nullable().optional(),
+    dataScopeId: scopeIdSchema.nullable().optional(),
     filters: z
       .record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), z.union([z.string().max(2_000), z.number().finite(), z.boolean(), z.null()]))
       .default({}),
   })
   .strict()
+  .refine((request) => !(request.scope_id !== undefined && request.dataScopeId !== undefined), {
+    message: 'Envía solo scope_id.',
+    path: ['scope_id'],
+  })
   .refine((request) => Object.keys(request.filters).length <= 64 && JSON.stringify(request.filters).length <= 32_768, {
     message: 'La cantidad o tamaño de los filtros excede el límite permitido.',
     path: ['filters'],

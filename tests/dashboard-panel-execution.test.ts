@@ -39,6 +39,7 @@ function createService(
 ) {
   const repository = {
     getConfig: vi.fn().mockResolvedValue(config(configOverrides)),
+    assertDataScopeAuthorized: vi.fn().mockResolvedValue(undefined),
     execute: vi.fn().mockResolvedValue({ resultSets: [resultRows], columns }),
   } as unknown as DashboardPanelExecutionRepository;
   return { service: new DashboardPanelExecutionService(repository), repository };
@@ -135,6 +136,110 @@ describe('Dashboard Panel execution', () => {
       rows: [{ total_calls: 42 }],
     });
     expect(parameterized.repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', [1], 20);
+  });
+
+  it('authorizes and appends a requested scope when the procedure contract supports it', async () => {
+    const { service, repository } = createService({
+      parametersSchema: {
+        schemaVersion: 1,
+        parameters: [{ name: 'p_scope_id', type: 'INTEGER', required: false }],
+      },
+    });
+    await service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, '42');
+
+    expect(repository.assertDataScopeAuthorized).toHaveBeenCalledWith(company, '42', userGuid);
+    expect(repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', ['42'], 20);
+  });
+
+  it('appends p_scope_id after the configured dashboard parameters', async () => {
+    const { service, repository } = createService({
+      parametersSchema: {
+        schemaVersion: 1,
+        parameters: [
+          { name: 'p_tenant', type: 'STRING', required: true },
+          { name: 'p_date_from', type: 'DATETIME', required: true },
+          { name: 'p_date_to', type: 'DATETIME', required: true },
+          { name: 'p_scope_id', type: 'INTEGER', required: false },
+        ],
+      },
+      procedureParams: {
+        schemaVersion: 1,
+        parameters: [
+          { name: 'p_tenant', type: 'STRING', source: 'STATIC', value: 'All', required: true },
+          { name: 'p_date_from', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateFrom', required: true },
+          { name: 'p_date_to', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateTo', required: true },
+        ],
+      },
+    });
+
+    await service.execute(
+      company,
+      dashboardGuid,
+      tabGuid,
+      panelGuid,
+      { dateFrom: '2026-11-01 00:00:00', dateTo: '2026-11-30 23:59:59' },
+      userGuid,
+      panelGuid,
+      42,
+    );
+
+    expect(repository.execute).toHaveBeenCalledWith(
+      company,
+      'sp_dash_AVG_Calls_Duration',
+      ['All', '2026-11-01 00:00:00', '2026-11-30 23:59:59', 42],
+      20,
+    );
+  });
+
+  it('passes null for a migrated procedure and preserves legacy three-argument procedures without a scope', async () => {
+    const migrated = createService({
+      parametersSchema: {
+        schemaVersion: 1,
+        parameters: [{ name: 'p_scope_id', type: 'INTEGER', required: false }],
+      },
+    });
+    const legacy = createService();
+
+    await migrated.service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, null);
+    await legacy.service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, null);
+
+    expect(migrated.repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', [null], 20);
+    expect(legacy.repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', [], 20);
+  });
+
+  it('does not execute a panel when the user is not authorized for its data scope', async () => {
+    const { service, repository } = createService({
+      parametersSchema: {
+        schemaVersion: 1,
+        parameters: [{ name: 'p_scope_id', type: 'INTEGER', required: false }],
+      },
+    });
+    vi.mocked(repository.assertDataScopeAuthorized).mockRejectedValue(
+      Object.assign(new Error('Forbidden'), {
+        code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+        statusCode: 403,
+      }),
+    );
+
+    await expect(
+      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42),
+    ).rejects.toMatchObject({
+      code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+      statusCode: 403,
+    });
+    expect(repository.execute).not.toHaveBeenCalled();
+  });
+
+  it('requires the scope parameter migration when a reseller is selected for a legacy procedure', async () => {
+    const { service, repository } = createService();
+
+    await expect(
+      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42),
+    ).rejects.toMatchObject({
+      code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
+      statusCode: 503,
+    });
+    expect(repository.execute).not.toHaveBeenCalled();
   });
 
   it('preserves database error metadata for safe server-side diagnostics', async () => {

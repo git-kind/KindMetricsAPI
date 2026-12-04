@@ -142,6 +142,7 @@ export class DashboardPanelExecutionService {
     filters: ExecutionFilters,
     userGuid: string,
     panelName = panelGuid,
+    dataScopeId?: string | number | null,
   ) {
     const config = await this.repository.getConfig(company, dashboardGuid, tabGuid, panelGuid);
     if (!config || config.status !== 'ACTIVE' || !config.isVisible || config.dashboardStatus !== 'ACTIVE' || config.tabStatus !== 'ACTIVE') {
@@ -173,14 +174,32 @@ export class DashboardPanelExecutionService {
         code: 'DASHBOARD_PANEL_CONFIGURATION_INVALID',
       });
     }
+    const dataScopeParameters = contract.data.parameters.filter(
+      (parameter) => parameter.name.toLowerCase() === 'p_scope_id',
+    );
+    const dashboardParameters = contract.data.parameters.filter(
+      (parameter) => parameter.name.toLowerCase() !== 'p_scope_id',
+    );
     const mappedByName = new Map(mapping.data.parameters.map((parameter) => [parameter.name, parameter]));
+    const dataScopeMapped = mapping.data.parameters.some(
+      (parameter) => parameter.name.toLowerCase() === 'p_scope_id',
+    );
     if (
-      mappedByName.size !== contract.data.parameters.length ||
-      contract.data.parameters.some((parameter) => mappedByName.get(parameter.name)?.type !== parameter.type)
+      dataScopeParameters.length > 1 ||
+      dataScopeParameters.some((parameter) => parameter.type !== 'INTEGER') ||
+      dataScopeMapped ||
+      mappedByName.size !== dashboardParameters.length ||
+      dashboardParameters.some((parameter) => mappedByName.get(parameter.name)?.type !== parameter.type)
     ) {
       throw new AppError('El mapeo de parámetros del Panel no coincide con el contrato autorizado.', {
         statusCode: 409,
         code: 'DASHBOARD_PANEL_PARAMETER_CONTRACT_MISMATCH',
+      });
+    }
+    if (dataScopeId != null && dataScopeParameters.length === 0) {
+      throw new AppError('La base de datos de la empresa requiere actualizar sus procedimientos para Data Scopes.', {
+        statusCode: 503,
+        code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
       });
     }
     const allowedFilters = new Set(
@@ -193,9 +212,13 @@ export class DashboardPanelExecutionService {
       });
     }
 
+    if (dataScopeId != null) {
+      await this.repository.assertDataScopeAuthorized(company, dataScopeId, userGuid);
+    }
+
     const parameters: ProcedureParameter[] = [];
     const diagnosticParameters: Array<DiagnosticParameter & { type: (typeof parameterTypes)[number] }> = [];
-    for (const parameter of contract.data.parameters) {
+    for (const parameter of dashboardParameters) {
       const mappingEntry = mappedByName.get(parameter.name)!;
       let value: unknown;
       if (mappingEntry.source === 'DASHBOARD_FILTER') value = filters[mappingEntry.filter!];
@@ -231,6 +254,16 @@ export class DashboardPanelExecutionService {
       });
     }
 
+    if (dataScopeParameters.length === 1) {
+      const resolvedDataScopeId = dataScopeId ?? null;
+      parameters.push(resolvedDataScopeId);
+      diagnosticParameters.push({
+        name: 'p_scope_id',
+        type: 'INTEGER',
+        value: resolvedDataScopeId,
+      });
+    }
+
     const running = this.activeExecutions.get(company.id) ?? 0;
     if (running >= 8) {
       throw new AppError('Se alcanzó el límite de ejecuciones concurrentes para la Company.', {
@@ -247,6 +280,13 @@ export class DashboardPanelExecutionService {
         execution = await this.repository.execute(company, config.procedureName, parameters, timeoutSeconds);
       } catch (error) {
         const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        if (code === 'ER_SP_WRONG_NO_OF_ARGS') {
+          throw new AppError('La base de datos de la empresa requiere actualizar sus procedimientos para Data Scopes.', {
+            statusCode: 503,
+            code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
+            cause: error,
+          });
+        }
         const timedOut = code.includes('TIMEOUT') || code.includes('ETIMEDOUT');
         const databaseError = databaseErrorFromError(error);
         throw new AppError(

@@ -22,12 +22,16 @@ const migrationFiles = [
   '0012-dashboard-procedure-id-auto-increment.sql',
   '0013-dashboard-tab-id-auto-increment.sql',
   '0017-dashboard-panel-create-half-row-position.sql',
+  '01_Create_Data_Scopes.sql',
+  '02_Initialize_Internal_Data_Scopes.sql',
 ];
 
 export interface CompanyDatabaseInitializationConfig {
   database: string;
   username: string;
   password: string;
+  scopeCode: string;
+  scopeName: string;
 }
 
 type ConnectionFactory = (options: ConnectionOptions) => Promise<Connection>;
@@ -117,8 +121,25 @@ export class CompanyDatabaseInitializer {
           code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
         });
       }
+      if (
+        !config.scopeCode.trim() ||
+        config.scopeCode.length > 100 ||
+        !config.scopeName.trim() ||
+        config.scopeName.length > 150
+      ) {
+        throw new AppError('La identidad de la empresa para crear su ámbito INTERNAL es inválida.', {
+          statusCode: 503,
+          code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
+        });
+      }
 
       for (const file of migrationFiles) {
+        if (file === '02_Initialize_Internal_Data_Scopes.sql') {
+          await connection.query(
+            'SET @data_scope_company_code = ?, @data_scope_company_name = ?',
+            [config.scopeCode, config.scopeName],
+          );
+        }
         const script = await readFile(resolve(this.migrationDirectory, file), 'utf8');
         for (const statement of splitSqlStatements(script)) {
           await connection.query(statement);

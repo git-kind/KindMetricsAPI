@@ -48,7 +48,13 @@ export class DashboardPanelsService {
     const schema = procedure.parametersSchema as { parameters?: Array<{ name: string; type: string; required: boolean }> };
     const mapping = procedureParams as { parameters?: Array<{ name: string; type: string; required: boolean }> } | null;
     const configured = mapping?.parameters ?? [];
-    const expected = schema.parameters;
+    const schemaParameters = schema.parameters;
+    const dataScopeParameters = schemaParameters?.filter(
+      (parameter) => parameter.name.toLowerCase() === 'p_scope_id',
+    ) ?? [];
+    const expected = schemaParameters?.filter(
+      (parameter) => parameter.name.toLowerCase() !== 'p_scope_id',
+    );
     const configuredByName = new Map(configured.map((parameter) => [parameter.name, parameter]));
     const expectedNames = new Set((expected ?? []).map((parameter) => parameter.name));
     const issues: string[] = [];
@@ -58,6 +64,12 @@ export class DashboardPanelsService {
     } else if (!Array.isArray(expected)) {
       issues.push('El procedimiento autorizado no tiene un contrato de parámetros válido.');
     } else {
+      if (dataScopeParameters.length > 1 || dataScopeParameters.some((parameter) => parameter.type !== 'INTEGER')) {
+        issues.push('p_scope_id debe aparecer una sola vez y ser INTEGER.');
+      }
+      if (configured.some((parameter) => parameter.name.toLowerCase() === 'p_scope_id')) {
+        issues.push('p_scope_id se proporciona automáticamente y no debe mapearse en el Panel.');
+      }
       for (const parameter of expected) {
         const mapped = configuredByName.get(parameter.name);
         if (!mapped) {

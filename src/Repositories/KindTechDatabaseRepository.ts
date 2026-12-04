@@ -1,4 +1,5 @@
 import type { RowDataPacket } from 'mysql2';
+import type { PoolConnection, ResultSetHeader } from 'mysql2/promise';
 import type { CompanyContext } from '../Models/Common.js';
 import { pool } from '../Config/DatabaseConfig.js';
 import {
@@ -11,6 +12,23 @@ import {
 } from '../Database/SqlExecutor.js';
 
 export class KindTechDatabaseRepository {
+  async withTransaction<T>(
+    work: (connection: PoolConnection) => Promise<T>,
+  ): Promise<T> {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const result = await work(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   getConnectionDetails() {
     return {
       database: getExecutorDatabaseName(pool) ?? process.env.MYSQL_DATABASE ?? 'kindmetrics',
@@ -22,9 +40,13 @@ export class KindTechDatabaseRepository {
     logDatabaseConnection(pool, message, requestId ? { requestId } : {});
   }
 
-  async execute(_company: CompanyContext, sql: string, params: readonly (string | number | null | Buffer)[] = []) {
+  async execute(
+    _company: CompanyContext,
+    sql: string,
+    params: readonly (string | number | null | Buffer)[] = [],
+  ): Promise<ResultSetHeader> {
     const [result] = await pool.execute(sql, [...params]);
-    return result;
+    return result as ResultSetHeader;
   }
 
   async queryRows<T extends RowDataPacket>(
