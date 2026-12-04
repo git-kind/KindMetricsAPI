@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2';
+import { pool } from '../Config/DatabaseConfig.js';
 import { AppError } from '../Errors/AppError.js';
 import type { CompanyManagementDto } from '../Models/Companies/CompanyManagementDto.js';
 import { companyCredentialService } from '../Services/CompanyCredentialService.js';
@@ -7,7 +8,7 @@ import { companyDatabaseInitializer } from '../Services/CompanyDatabaseInitializ
 import { callRows } from './StoredProcedures/ProcedureExecutor.js';
 
 type CompanyRow = RowDataPacket & {
-  id: number;
+  id: number | string;
   guid: string;
   name: string;
   code: string;
@@ -52,7 +53,7 @@ type CompanyUpdateInput = Partial<CompanyInput> & {
 
 function toDto(row: CompanyRow): CompanyManagementDto {
   return {
-    id: row.id,
+    id: Number(row.id),
     guid: row.guid,
     name: row.name,
     code: row.code,
@@ -61,19 +62,14 @@ function toDto(row: CompanyRow): CompanyManagementDto {
     direccion: row.direccion,
     telefono: row.telefono,
     created_at: row.created_at ? new Date(row.created_at).toISOString() : null,
-    estado: row.estado?.toLowerCase() === 'inactivo' || row.status.toUpperCase() === 'INACTIVE'
-      ? 'inactivo'
-      : 'activo',
+    reseller_count: 0,
+    estado: row.estado?.toLowerCase() === 'inactivo' || row.status.toUpperCase() === 'INACTIVE' ? 'inactivo' : 'activo',
   };
 }
 
 function throwIfDuplicateCompanyCode(error: unknown): never {
-  const code = error && typeof error === 'object' && 'code' in error
-    ? error.code
-    : undefined;
-  const sqlMessage = error && typeof error === 'object' && 'sqlMessage' in error
-    ? error.sqlMessage
-    : undefined;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const sqlMessage = error && typeof error === 'object' && 'sqlMessage' in error ? error.sqlMessage : undefined;
 
   if (code === 'ER_SP_WRONG_NO_OF_ARGS') {
     throw new AppError(
@@ -174,10 +170,7 @@ function throwIfDuplicateCompanyCode(error: unknown): never {
   if (
     code === 'ER_DBACCESS_DENIED_ERROR' ||
     code === 'ER_SPECIFIC_ACCESS_DENIED_ERROR' ||
-    (error &&
-      typeof error === 'object' &&
-      'errno' in error &&
-      (error.errno === 1044 || error.errno === 1227))
+    (error && typeof error === 'object' && 'errno' in error && (error.errno === 1044 || error.errno === 1227))
   ) {
     throw new AppError('El DEFINER del procedimiento no tiene permisos para aprovisionar la base de datos de la empresa.', {
       statusCode: 503,
@@ -185,10 +178,7 @@ function throwIfDuplicateCompanyCode(error: unknown): never {
     });
   }
 
-  if (
-    code === 'ER_CANT_CREATE_USER_WITH_GRANT' ||
-    (error && typeof error === 'object' && 'errno' in error && error.errno === 1410)
-  ) {
+  if (code === 'ER_CANT_CREATE_USER_WITH_GRANT' || (error && typeof error === 'object' && 'errno' in error && error.errno === 1410)) {
     throw new AppError('La cuenta de aplicación de KindMetrics no está configurada para recibir permisos sobre la base.', {
       statusCode: 503,
       code: 'COMPANY_APPLICATION_DATABASE_ACCOUNT_NOT_READY',
@@ -200,12 +190,33 @@ function throwIfDuplicateCompanyCode(error: unknown): never {
 
 export async function listCompanies(): Promise<CompanyManagementDto[]> {
   const rows = await callRows<CompanyRow>('sp_company_management_list');
-  return rows.map(toDto);
+  const companies = rows.map(toDto);
+  if (companies.length === 0) return companies;
+
+  const placeholders = companies.map(() => '?').join(', ');
+  let counts: (RowDataPacket & { company_id: number | string; total: number | string })[];
+  try {
+    [counts] = await pool.execute<(RowDataPacket & { company_id: number | string; total: number | string })[]>(
+      `SELECT company_id, COUNT(*) AS total
+       FROM data_scopes
+       WHERE company_id IN (${placeholders})
+       GROUP BY company_id`,
+      companies.map((company) => company.id),
+    );
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_NO_SUCH_TABLE') {
+      return companies;
+    }
+    throw error;
+  }
+  const countByCompany = new Map(counts.map((row) => [Number(row.company_id), Number(row.total)]));
+  return companies.map((company) => ({
+    ...company,
+    reseller_count: countByCompany.get(Number(company.id)) ?? 0,
+  }));
 }
 
-export async function getCompanyManagementUserProfile(
-  guid: string,
-): Promise<'Admin' | 'Editor' | 'Visor' | undefined> {
+export async function getCompanyManagementUserProfile(guid: string): Promise<'Admin' | 'Editor' | 'Visor' | undefined> {
   const [row] = await callRows<CompanyProfileRow>('sp_company_management_user_profile', [guid]);
   return row?.perfil;
 }
@@ -215,19 +226,11 @@ export async function resolveCompanyByCode(code: string) {
     const [row] = await callRows<CompanyCodeRow>('sp_company_management_get_by_code', [code]);
     return row;
   } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      error.code === 'ER_SP_DOES_NOT_EXIST'
-    ) {
-      throw new AppError(
-        'El catálogo de empresas requiere actualizar sus procedimientos almacenados.',
-        {
-          statusCode: 503,
-          code: 'COMPANY_CATALOG_MIGRATION_REQUIRED',
-        },
-      );
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_SP_DOES_NOT_EXIST') {
+      throw new AppError('El catálogo de empresas requiere actualizar sus procedimientos almacenados.', {
+        statusCode: 503,
+        code: 'COMPANY_CATALOG_MIGRATION_REQUIRED',
+      });
     }
     throw error;
   }
@@ -249,10 +252,7 @@ export async function createCompany(input: CompanyInput): Promise<CompanyManagem
   };
 
   try {
-    const [row] = await callRows<CompanyRow>('sp_company_management_create', [
-      randomUUID(),
-      JSON.stringify(payload),
-    ]);
+    const [row] = await callRows<CompanyRow>('sp_company_management_create', [randomUUID(), JSON.stringify(payload)]);
     if (!row) {
       throw new AppError('No se pudo recuperar la empresa recién registrada.', {
         code: 'COMPANY_CREATE_FAILED',
@@ -264,10 +264,7 @@ export async function createCompany(input: CompanyInput): Promise<CompanyManagem
   }
 }
 
-export async function provisionCompanyDatabase(
-  companyId: number,
-  input: CompanyDatabaseInput,
-): Promise<CompanyManagementDto> {
+export async function provisionCompanyDatabase(companyId: number, input: CompanyDatabaseInput): Promise<CompanyManagementDto> {
   const applicationUser = process.env.MYSQL_USER?.trim();
   if (!applicationUser) {
     throw new AppError('MYSQL_USER no está configurado para conceder acceso a KindMetrics.', {
@@ -313,30 +310,7 @@ export async function provisionCompanyDatabase(
   }
 
   try {
-    await companyDatabaseInitializer.initialize({
-      database: input.database_name,
-      username: input.database_user,
-      password: input.database_password,
-      scopeCode: provisionedCompany.code,
-      scopeName: provisionedCompany.name,
-    });
-  } catch (error) {
-    throw new AppError(
-      'No fue posible inicializar la base de datos de la empresa; permanece inactiva para permitir reintentar el aprovisionamiento.',
-      {
-        statusCode: 503,
-        code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
-        cause: error,
-      },
-    );
-  }
-
-  try {
-    const [activeCompany] = await callRows<CompanyRow>('sp_company_management_update', [
-      companyId,
-      JSON.stringify({ estado: 'activo' }),
-      null,
-    ]);
+    const [activeCompany] = await callRows<CompanyRow>('sp_company_management_update', [companyId, JSON.stringify({ estado: 'activo' }), null]);
     if (!activeCompany) {
       throw new AppError('No fue posible activar la empresa después de crear su base de datos.', {
         statusCode: 503,
@@ -349,16 +323,9 @@ export async function provisionCompanyDatabase(
   }
 }
 
-export async function updateCompany(
-  id: number,
-  input: CompanyUpdateInput,
-): Promise<CompanyManagementDto | undefined> {
+export async function updateCompany(id: number, input: CompanyUpdateInput): Promise<CompanyManagementDto | undefined> {
   try {
-    const [row] = await callRows<CompanyRow>('sp_company_management_update', [
-      id,
-      JSON.stringify(input),
-      null,
-    ]);
+    const [row] = await callRows<CompanyRow>('sp_company_management_update', [id, JSON.stringify(input), null]);
     return row ? toDto(row) : undefined;
   } catch (error) {
     return throwIfDuplicateCompanyCode(error);

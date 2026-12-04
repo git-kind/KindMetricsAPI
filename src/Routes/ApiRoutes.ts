@@ -6,6 +6,7 @@ import { userManagementRoutes } from '../Controllers/UserManagementController.js
 import { companyManagementRoutes } from '../Controllers/CompanyManagementController.js';
 import { companySelectionRoutes } from '../Controllers/CompanySelectionController.js';
 import { userCompanyAccessRoutes } from '../Controllers/UserCompanyAccessController.js';
+import { companyResellerRoutes } from '../Controllers/CompanyResellerController.js';
 import { queryRoutes } from '../Controllers/QueryController.js';
 import { dashboardRoutes } from './DashboardRoutes.js';
 import { dashboardTabsRoutes } from './DashboardTabsRoutes.js';
@@ -38,6 +39,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
 
   // User-company access component
   await app.register(userCompanyAccessRoutes, { prefix: apiPrefix });
+
+  // Company resellers component
+  await app.register(companyResellerRoutes, { prefix: apiPrefix });
 
   // Query component
   await app.register(queryRoutes, { prefix: apiPrefix });
