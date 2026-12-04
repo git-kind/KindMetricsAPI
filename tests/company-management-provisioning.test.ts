@@ -19,10 +19,7 @@ vi.mock('../src/Services/CompanyDatabaseInitializer.js', () => ({
   companyDatabaseInitializer: { initialize: initializeMock },
 }));
 
-import {
-  createCompany,
-  provisionCompanyDatabase,
-} from '../src/Repositories/CompanyManagementRepository.js';
+import { createCompany, provisionCompanyDatabase } from '../src/Repositories/CompanyManagementRepository.js';
 
 const previousMysqlUser = process.env.MYSQL_USER;
 
@@ -34,14 +31,9 @@ afterEach(() => {
 
 describe('Company provisioning', () => {
   it('grants KindMetrics database access before creating and granting the tenant account', () => {
-    for (const file of [
-      'DataBaseScripts/0010-management-stored-procedures.sql',
-      'DataBaseScripts/0011-company-provisioning-procedure.sql',
-    ]) {
+    for (const file of ['DataBaseScripts/0010-management-stored-procedures.sql', 'DataBaseScripts/0011-company-provisioning-procedure.sql']) {
       const sql = readFileSync(file, 'utf8');
-      expect(sql).toContain(
-        "CREATE DEFINER = 'kindmetrics'@'%' PROCEDURE sp_company_management_provision_database",
-      );
+      expect(sql).toContain("CREATE DEFINER = 'kindmetrics'@'%' PROCEDURE sp_company_management_provision_database");
       const databaseCreation = sql.indexOf("'CREATE DATABASE '");
       const applicationGrant = sql.indexOf("'GRANT ALL PRIVILEGES ON '", databaseCreation);
       const applicationAccount = sql.indexOf('QUOTE(p_application_user)', applicationGrant);
@@ -81,31 +73,29 @@ describe('Company provisioning', () => {
     const sql = readFileSync('DataBaseScripts/0011-company-provisioning-procedure.sql', 'utf8');
 
     for (const name of ['sp_company_management_create', 'sp_company_management_update']) {
-      expect(sql).toMatch(new RegExp(
-        `CREATE PROCEDURE ${name}\\([\\s\\S]*?\\)\\s*SQL SECURITY INVOKER\\b`,
-      ));
+      expect(sql).toMatch(new RegExp(`CREATE PROCEDURE ${name}\\([\\s\\S]*?\\)\\s*SQL SECURITY INVOKER\\b`));
     }
-    expect(sql).toMatch(
-      /CREATE DEFINER = 'kindmetrics'@'%' PROCEDURE sp_company_management_provision_database\([\s\S]*?\)\s*SQL SECURITY DEFINER\b/,
-    );
+    expect(sql).toMatch(/CREATE DEFINER = 'kindmetrics'@'%' PROCEDURE sp_company_management_provision_database\([\s\S]*?\)\s*SQL SECURITY DEFINER\b/);
     expect(sql).toMatch(/db_password_encrypted = p_password_encrypted,[\s\S]*?status = 'INACTIVE'/);
     expect(sql).toMatch(/db_username = p_database_user,[\s\S]*?db_password_encrypted IS NOT NULL/);
   });
 
   it('registers company information without provisioning a database', async () => {
-    callRowsMock.mockResolvedValueOnce([{
-      id: 8,
-      guid: 'c7d4a114-40f8-4a19-90f2-8ad590baf3a9',
-      name: 'Empresa',
-      code: 'EMP',
-      razon_social: 'Empresa S.A.',
-      rfc: null,
-      direccion: null,
-      telefono: null,
-      created_at: new Date('2026-10-22T00:00:00.000Z'),
-      estado: 'inactivo',
-      status: 'INACTIVE',
-    }]);
+    callRowsMock.mockResolvedValueOnce([
+      {
+        id: 8,
+        guid: 'c7d4a114-40f8-4a19-90f2-8ad590baf3a9',
+        name: 'Empresa',
+        code: 'EMP',
+        razon_social: 'Empresa S.A.',
+        rfc: null,
+        direccion: null,
+        telefono: null,
+        created_at: new Date('2026-10-22T00:00:00.000Z'),
+        estado: 'inactivo',
+        status: 'INACTIVE',
+      },
+    ]);
 
     await createCompany({
       name: 'Empresa',
@@ -116,14 +106,24 @@ describe('Company provisioning', () => {
       telefono: null,
     });
 
-    expect(callRowsMock).toHaveBeenCalledWith(
-      'sp_company_management_create',
-      [
-        expect.any(String),
-        expect.any(String),
-      ],
-    );
+    expect(callRowsMock).toHaveBeenCalledWith('sp_company_management_create', [expect.any(String), expect.any(String)]);
     expect(encryptMock).not.toHaveBeenCalled();
+  });
+
+  it('creates a matching internal data scope atomically with the company', () => {
+    const sql = readFileSync('DataBaseScripts/0028-company-internal-data-scope-active.sql', 'utf8');
+    const createProcedure = sql.slice(sql.indexOf('CREATE PROCEDURE sp_company_management_create'));
+
+    expect(createProcedure).toContain('START TRANSACTION');
+    expect(createProcedure).toContain('DECLARE EXIT HANDLER FOR SQLEXCEPTION');
+    expect(createProcedure).toContain('ROLLBACK');
+    expect(createProcedure).toContain('RESIGNAL');
+    expect(createProcedure).toContain('SET v_company_id = LAST_INSERT_ID()');
+    expect(createProcedure).toMatch(/INSERT INTO data_scopes\s*\(\s*guid,\s*company_id,\s*scope_type,\s*name,\s*status\s*\)/);
+    expect(createProcedure).toContain("'INTERNAL'");
+    expect(createProcedure).toContain("JSON_UNQUOTE(JSON_EXTRACT(p_data, '$.name'))");
+    expect(createProcedure).toMatch(/'INACTIVE',\s*'inactivo'\s*\)[\s\S]*?'INTERNAL',[\s\S]*?'ACTIVE'/);
+    expect(createProcedure).toContain('COMMIT');
   });
 
   it('provisions database credentials separately for a registered company', async () => {
@@ -141,9 +141,7 @@ describe('Company provisioning', () => {
       estado: 'activo',
       status: 'ACTIVE',
     };
-    callRowsMock
-      .mockResolvedValueOnce([{ ...companyRow, estado: 'inactivo', status: 'INACTIVE' }])
-      .mockResolvedValueOnce([companyRow]);
+    callRowsMock.mockResolvedValueOnce([{ ...companyRow, estado: 'inactivo', status: 'INACTIVE' }]).mockResolvedValueOnce([companyRow]);
 
     await provisionCompanyDatabase(8, {
       database_name: 'empresa_01',
@@ -151,22 +149,16 @@ describe('Company provisioning', () => {
       database_password: 'plaintext-password',
     });
 
-    expect(callRowsMock).toHaveBeenCalledWith(
-      'sp_company_management_provision_database',
-      [
-        8,
-        'empresa_01',
-        'empresa_user',
-        expect.any(Buffer),
-        'plaintext-password',
-        'kindmetrics_app',
-      ],
-    );
+    expect(callRowsMock).toHaveBeenCalledWith('sp_company_management_provision_database', [
+      8,
+      'empresa_01',
+      'empresa_user',
+      expect.any(Buffer),
+      'plaintext-password',
+      'kindmetrics_app',
+    ]);
     expect(initializeMock).not.toHaveBeenCalled();
-    expect(callRowsMock).toHaveBeenLastCalledWith(
-      'sp_company_management_update',
-      [8, JSON.stringify({ estado: 'activo' }), null],
-    );
+    expect(callRowsMock).toHaveBeenLastCalledWith('sp_company_management_update', [8, JSON.stringify({ estado: 'activo' }), null]);
     expect(encryptMock).toHaveBeenCalledWith('plaintext-password');
   });
 
@@ -185,15 +177,15 @@ describe('Company provisioning', () => {
       estado: 'activo',
       status: 'ACTIVE',
     };
-    callRowsMock
-      .mockResolvedValueOnce([activeCompany])
-      .mockResolvedValueOnce([activeCompany]);
+    callRowsMock.mockResolvedValueOnce([activeCompany]).mockResolvedValueOnce([activeCompany]);
 
-    await expect(provisionCompanyDatabase(8, {
-      database_name: 'empresa_01',
-      database_user: 'empresa_user',
-      database_password: 'plaintext-password',
-    })).resolves.toMatchObject({ id: 8, estado: 'activo' });
+    await expect(
+      provisionCompanyDatabase(8, {
+        database_name: 'empresa_01',
+        database_user: 'empresa_user',
+        database_password: 'plaintext-password',
+      }),
+    ).resolves.toMatchObject({ id: 8, estado: 'activo' });
 
     expect(initializeMock).not.toHaveBeenCalled();
   });
@@ -201,11 +193,13 @@ describe('Company provisioning', () => {
   it('rejects reusing the KindMetrics account as the tenant account', async () => {
     process.env.MYSQL_USER = 'kindmetrics_app';
 
-    await expect(provisionCompanyDatabase(8, {
-      database_name: 'empresa_01',
-      database_user: 'KINDMETRICS_APP',
-      database_password: 'plaintext-password',
-    })).rejects.toMatchObject({
+    await expect(
+      provisionCompanyDatabase(8, {
+        database_name: 'empresa_01',
+        database_user: 'KINDMETRICS_APP',
+        database_password: 'plaintext-password',
+      }),
+    ).rejects.toMatchObject({
       code: 'COMPANY_DATABASE_USER_CONFLICTS_WITH_APPLICATION_USER',
       statusCode: 422,
     });
@@ -217,11 +211,13 @@ describe('Company provisioning', () => {
     process.env.MYSQL_USER = 'kindmetrics_app';
     callRowsMock.mockRejectedValueOnce({ code: 'ER_SP_WRONG_NO_OF_ARGS' });
 
-    await expect(provisionCompanyDatabase(8, {
-      database_name: 'empresa_01',
-      database_user: 'empresa_user',
-      database_password: 'plaintext-password',
-    })).rejects.toMatchObject({
+    await expect(
+      provisionCompanyDatabase(8, {
+        database_name: 'empresa_01',
+        database_user: 'empresa_user',
+        database_password: 'plaintext-password',
+      }),
+    ).rejects.toMatchObject({
       code: 'COMPANY_PROCEDURE_MIGRATION_REQUIRED',
       statusCode: 503,
       message: expect.stringContaining('0011-company-provisioning-procedure.sql'),

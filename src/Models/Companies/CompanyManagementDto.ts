@@ -21,7 +21,12 @@ export const createCompanySchema = z
 
 export const provisionCompanyDatabaseSchema = z
   .object({
-    database_name: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_$-]+$/),
+    database_name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[A-Za-z0-9_$-]+$/),
     database_user: z.string().trim().min(1).max(32),
     database_password: z.string().min(1).max(512),
   })
@@ -62,6 +67,7 @@ export interface CompanyManagementDto {
   direccion: string | null;
   telefono: string | null;
   created_at: string | null;
+  reseller_count: number;
   estado: 'activo' | 'inactivo';
 }
 
@@ -75,6 +81,7 @@ const companyResponseSchema = z.object({
   direccion: z.string().nullable(),
   telefono: z.string().nullable(),
   created_at: z.string().datetime().nullable(),
+  reseller_count: z.number().int().nonnegative().default(0),
   estado: companyStatusSchema,
 });
 
@@ -95,10 +102,12 @@ export const companyApiResponseSchema = z.object({
 export const companyManagementAccessResponseSchema = z.object({
   success: z.boolean(),
   message: z.string(),
-  data: z.object({
-    perfil: z.enum(['Admin', 'Editor', 'Visor']),
-    canManage: z.boolean(),
-  }).nullable(),
+  data: z
+    .object({
+      perfil: z.enum(['Admin', 'Editor', 'Visor']),
+      canManage: z.boolean(),
+    })
+    .nullable(),
   errors: z.array(apiErrorSchema),
   meta: z.object({ requestId: z.string() }),
 });
