@@ -26,17 +26,12 @@ const responseSchemas = {
 };
 
 function validationErrors(error: { issues: { message: string; path: PropertyKey[] }[] }) {
-  return error.issues.map((issue) =>
-    createError('VALIDATION_ERROR', issue.message, issue.path.join('.')),
-  );
+  return error.issues.map((issue) => createError('VALIDATION_ERROR', issue.message, issue.path.join('.')));
 }
 
 export async function companyManagementRoutes(app: FastifyInstance) {
   const readHooks = [authenticate, requireCompanyManagementProfile(['Admin', 'Visor'])];
-  const profileHooks = [
-    authenticate,
-    requireCompanyManagementProfile(['Admin', 'Editor', 'Visor']),
-  ];
+  const profileHooks = [authenticate, requireCompanyManagementProfile(['Admin', 'Editor', 'Visor'])];
   const adminHooks = [authenticate, requireCompanyManagementProfile(['Admin'])];
 
   app.get(
@@ -55,21 +50,11 @@ export async function companyManagementRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const perfil = await service.getUserProfile(request.principal!.sub);
       if (!perfil) {
-        return reply.code(403).send(
-          buildErrorResponse(
-            'Acceso denegado.',
-            [createError('COMPANY_PROFILE_FORBIDDEN', 'El perfil no permite consultar esta sección.')],
-            request.id,
-          ),
-        );
+        return reply
+          .code(403)
+          .send(buildErrorResponse('Acceso denegado.', [createError('COMPANY_PROFILE_FORBIDDEN', 'El perfil no permite consultar esta sección.')], request.id));
       }
-      return reply.code(200).send(
-        buildSuccessResponse(
-          { perfil, canManage: perfil === 'Admin' },
-          request.id,
-          'Permisos de empresas obtenidos correctamente.',
-        ),
-      );
+      return reply.code(200).send(buildSuccessResponse({ perfil, canManage: perfil === 'Admin' }, request.id, 'Permisos de empresas obtenidos correctamente.'));
     },
   );
 
@@ -80,10 +65,11 @@ export async function companyManagementRoutes(app: FastifyInstance) {
       schema: { tags: ['Company management'], response: responseSchemas },
     },
     async (request, reply) => {
-      const companies = await service.list();
-      return reply.code(200).send(
-        buildSuccessResponse(companies, request.id, 'Empresas obtenidas correctamente.'),
-      );
+      const userGuid = request.principal!.sub;
+      const profile = await service.getUserProfile(userGuid);
+      const hasUnrestrictedCompanyAccess = request.principal!.platformAdmin === true || profile === 'Admin';
+      const companies = hasUnrestrictedCompanyAccess ? await service.list() : await service.listForUser(userGuid);
+      return reply.code(200).send(buildSuccessResponse(companies, request.id, 'Empresas obtenidas correctamente.'));
     },
   );
 
@@ -96,24 +82,19 @@ export async function companyManagementRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const params = companyIdParamsSchema.safeParse(request.params);
       if (!params.success) {
-        return reply.code(400).send(
-          buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id),
-        );
+        return reply.code(400).send(buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id));
       }
 
-      const company = await service.getById(params.data.id);
+      const userGuid = request.principal!.sub;
+      const profile = await service.getUserProfile(userGuid);
+      const hasUnrestrictedCompanyAccess = request.principal!.platformAdmin === true || profile === 'Admin';
+      const company = hasUnrestrictedCompanyAccess ? await service.getById(params.data.id) : await service.getByIdForUser(params.data.id, userGuid);
       if (!company) {
-        return reply.code(404).send(
-          buildErrorResponse(
-            'Empresa no encontrada.',
-            [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')],
-            request.id,
-          ),
-        );
+        return reply
+          .code(404)
+          .send(buildErrorResponse('Empresa no encontrada.', [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')], request.id));
       }
-      return reply.code(200).send(
-        buildSuccessResponse(company, request.id, 'Empresa obtenida correctamente.'),
-      );
+      return reply.code(200).send(buildSuccessResponse(company, request.id, 'Empresa obtenida correctamente.'));
     },
   );
 
@@ -141,21 +122,18 @@ export async function companyManagementRoutes(app: FastifyInstance) {
       const params = companyIdParamsSchema.safeParse(request.params);
       const parsed = provisionCompanyDatabaseSchema.safeParse(request.body);
       if (!params.success || !parsed.success) {
-        return reply.code(400).send(
-          buildErrorResponse(
-            'Existen errores de validación.',
-            [
-              ...(params.success ? [] : validationErrors(params.error)),
-              ...(parsed.success ? [] : validationErrors(parsed.error)),
-            ],
-            request.id,
-          ),
-        );
+        return reply
+          .code(400)
+          .send(
+            buildErrorResponse(
+              'Existen errores de validación.',
+              [...(params.success ? [] : validationErrors(params.error)), ...(parsed.success ? [] : validationErrors(parsed.error))],
+              request.id,
+            ),
+          );
       }
       const company = await service.provisionDatabase(params.data.id, parsed.data);
-      return reply.code(201).send(
-        buildSuccessResponse(company, request.id, 'Base de datos aprovisionada correctamente.'),
-      );
+      return reply.code(201).send(buildSuccessResponse(company, request.id, 'Base de datos aprovisionada correctamente.'));
     },
   );
 
@@ -172,15 +150,11 @@ export async function companyManagementRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const parsed = createCompanySchema.safeParse(request.body);
       if (!parsed.success) {
-        return reply.code(400).send(
-          buildErrorResponse('Existen errores de validación.', validationErrors(parsed.error), request.id),
-        );
+        return reply.code(400).send(buildErrorResponse('Existen errores de validación.', validationErrors(parsed.error), request.id));
       }
 
       const company = await service.create(parsed.data);
-      return reply.code(201).send(
-        buildSuccessResponse(company, request.id, 'Empresa registrada. La base de datos está pendiente de aprovisionamiento.'),
-      );
+      return reply.code(201).send(buildSuccessResponse(company, request.id, 'Empresa registrada. La base de datos está pendiente de aprovisionamiento.'));
     },
   );
 
@@ -194,29 +168,19 @@ export async function companyManagementRoutes(app: FastifyInstance) {
       const params = companyIdParamsSchema.safeParse(request.params);
       const parsed = updateCompanySchema.safeParse(request.body);
       if (!params.success) {
-        return reply.code(400).send(
-          buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id),
-        );
+        return reply.code(400).send(buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id));
       }
       if (!parsed.success) {
-        return reply.code(400).send(
-          buildErrorResponse('Existen errores de validación.', validationErrors(parsed.error), request.id),
-        );
+        return reply.code(400).send(buildErrorResponse('Existen errores de validación.', validationErrors(parsed.error), request.id));
       }
 
       const company = await service.update(params.data.id, parsed.data);
       if (!company) {
-        return reply.code(404).send(
-          buildErrorResponse(
-            'Empresa no encontrada.',
-            [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')],
-            request.id,
-          ),
-        );
+        return reply
+          .code(404)
+          .send(buildErrorResponse('Empresa no encontrada.', [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')], request.id));
       }
-      return reply.code(200).send(
-        buildSuccessResponse(company, request.id, 'Empresa actualizada correctamente.'),
-      );
+      return reply.code(200).send(buildSuccessResponse(company, request.id, 'Empresa actualizada correctamente.'));
     },
   );
 
@@ -229,24 +193,16 @@ export async function companyManagementRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const params = companyIdParamsSchema.safeParse(request.params);
       if (!params.success) {
-        return reply.code(400).send(
-          buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id),
-        );
+        return reply.code(400).send(buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id));
       }
 
       const company = await service.deactivate(params.data.id);
       if (!company) {
-        return reply.code(404).send(
-          buildErrorResponse(
-            'Empresa no encontrada.',
-            [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')],
-            request.id,
-          ),
-        );
+        return reply
+          .code(404)
+          .send(buildErrorResponse('Empresa no encontrada.', [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')], request.id));
       }
-      return reply.code(200).send(
-        buildSuccessResponse(company, request.id, 'Empresa desactivada correctamente.'),
-      );
+      return reply.code(200).send(buildSuccessResponse(company, request.id, 'Empresa desactivada correctamente.'));
     },
   );
 }

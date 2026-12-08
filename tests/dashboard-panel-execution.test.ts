@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CompanyContext } from '../src/Models/Common.js';
+import type { DashboardMetadataRepository } from '../src/Repositories/DashboardMetadataRepository.js';
 import type { DashboardPanelExecutionRepository } from '../src/Repositories/Dashboards/DashboardPanelExecutionRepository.js';
 import { DashboardPanelExecutionService } from '../src/Services/DashboardPanelExecutionService.js';
 
@@ -33,16 +34,23 @@ function config(overrides: Record<string, unknown> = {}) {
 function createService(
   configOverrides: Record<string, unknown> = {},
   resultRows: unknown[] = [{ total_calls: 42n }],
-  columns: Array<{ name: string; type: 'STRING' | 'NUMBER' | 'INTEGER' | 'DATE' | 'DATETIME' }> = [
-    { name: 'total_calls', type: 'INTEGER' },
-  ],
+  columns: Array<{ name: string; type: 'STRING' | 'NUMBER' | 'INTEGER' | 'DATE' | 'DATETIME' }> = [{ name: 'total_calls', type: 'INTEGER' }],
+  actualProcedureParameters: Array<{
+    name: string;
+    type: 'STRING' | 'NUMBER' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'DATETIME';
+    mode: 'IN' | 'OUT' | 'INOUT';
+    ordinalPosition: number;
+  }> = [],
 ) {
   const repository = {
     getConfig: vi.fn().mockResolvedValue(config(configOverrides)),
     assertDataScopeAuthorized: vi.fn().mockResolvedValue(undefined),
     execute: vi.fn().mockResolvedValue({ resultSets: [resultRows], columns }),
   } as unknown as DashboardPanelExecutionRepository;
-  return { service: new DashboardPanelExecutionService(repository), repository };
+  const metadataRepository = {
+    inspectProcedure: vi.fn().mockResolvedValue(actualProcedureParameters.length > 0 ? { executable: true, parameters: actualProcedureParameters } : undefined),
+  } as unknown as DashboardMetadataRepository;
+  return { service: new DashboardPanelExecutionService(repository, metadataRepository), repository, metadataRepository };
 }
 
 describe('Dashboard Panel execution', () => {
@@ -68,9 +76,7 @@ describe('Dashboard Panel execution', () => {
       ],
     );
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid),
-    ).resolves.toMatchObject({
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).resolves.toMatchObject({
       columns: [
         { name: 'label', type: 'STRING' },
         { name: 'total_calls', type: 'NUMBER' },
@@ -80,15 +86,9 @@ describe('Dashboard Panel execution', () => {
   });
 
   it('returns current result columns when a procedure has no rows', async () => {
-    const { service } = createService(
-      { resultSchema: { stale: true } },
-      [],
-      [{ name: 'new_metric', type: 'NUMBER' }],
-    );
+    const { service } = createService({ resultSchema: { stale: true } }, [], [{ name: 'new_metric', type: 'NUMBER' }]);
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid),
-    ).resolves.toMatchObject({
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).resolves.toMatchObject({
       columns: [{ name: 'new_metric', type: 'NUMBER' }],
       rows: [],
       rowCount: 0,
@@ -183,12 +183,7 @@ describe('Dashboard Panel execution', () => {
       42,
     );
 
-    expect(repository.execute).toHaveBeenCalledWith(
-      company,
-      'sp_dash_AVG_Calls_Duration',
-      ['All', '2026-11-01 00:00:00', '2026-11-30 23:59:59', 42],
-      20,
-    );
+    expect(repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', ['All', '2026-11-01 00:00:00', '2026-11-30 23:59:59', 42], 20);
   });
 
   it('passes null for a migrated procedure and preserves legacy three-argument procedures without a scope', async () => {
@@ -221,9 +216,7 @@ describe('Dashboard Panel execution', () => {
       }),
     );
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42),
-    ).rejects.toMatchObject({
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42)).rejects.toMatchObject({
       code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
       statusCode: 403,
     });
@@ -233,13 +226,65 @@ describe('Dashboard Panel execution', () => {
   it('requires the scope parameter migration when a reseller is selected for a legacy procedure', async () => {
     const { service, repository } = createService();
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42),
-    ).rejects.toMatchObject({
-      code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42)).rejects.toMatchObject({
+      code: 'COMPANY_DASHBOARD_PROCEDURE_SCOPE_PARAMETER_REQUIRED',
       statusCode: 503,
+      message: expect.stringContaining('no coincide con su firma real'),
+      context: {
+        companyCode: company.code,
+        procedureName: 'sp_dash_AVG_Calls_Duration',
+        requiredParameter: 'p_scope_id',
+        catalogParameterCount: 0,
+        actualParameterNames: [],
+      },
     });
     expect(repository.execute).not.toHaveBeenCalled();
+  });
+
+  it('executes with the deployed scope parameter when the catalog contract is stale', async () => {
+    const { service, repository, metadataRepository } = createService(
+      {
+        parametersSchema: {
+          schemaVersion: 1,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', required: true },
+            { name: 'p_date_from', type: 'DATETIME', required: true },
+            { name: 'p_date_to', type: 'DATETIME', required: true },
+          ],
+        },
+        procedureParams: {
+          schemaVersion: 1,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', source: 'STATIC', value: 'All', required: true },
+            { name: 'p_date_from', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateFrom', required: true },
+            { name: 'p_date_to', type: 'DATETIME', source: 'DASHBOARD_FILTER', filter: 'dateTo', required: true },
+          ],
+        },
+      },
+      [{ total_calls: 42n }],
+      [{ name: 'total_calls', type: 'INTEGER' }],
+      [
+        { name: 'p_tenant', type: 'STRING', mode: 'IN', ordinalPosition: 1 },
+        { name: 'p_date_from', type: 'DATETIME', mode: 'IN', ordinalPosition: 2 },
+        { name: 'p_date_to', type: 'DATETIME', mode: 'IN', ordinalPosition: 3 },
+        { name: 'p_scope_id', type: 'INTEGER', mode: 'IN', ordinalPosition: 4 },
+      ],
+    );
+
+    await service.execute(
+      company,
+      dashboardGuid,
+      tabGuid,
+      panelGuid,
+      { dateFrom: '2026-12-06 14:04:58', dateTo: '2026-12-07 14:04:58' },
+      userGuid,
+      'Llamadas en Teams',
+      '7',
+    );
+
+    expect(metadataRepository.inspectProcedure).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration');
+    expect(repository.assertDataScopeAuthorized).toHaveBeenCalledWith(company, '7', userGuid);
+    expect(repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', ['All', '2026-12-06 14:04:58', '2026-12-07 14:04:58', '7'], 20);
   });
 
   it('preserves database error metadata for safe server-side diagnostics', async () => {
@@ -252,11 +297,48 @@ describe('Dashboard Panel execution', () => {
     const { service, repository } = createService();
     vi.mocked(repository.execute).mockRejectedValue(databaseError);
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid),
-    ).rejects.toMatchObject({
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).rejects.toMatchObject({
       code: 'DASHBOARD_PANEL_EXECUTION_FAILED',
       cause: databaseError,
+    });
+  });
+
+  it('reports the stored procedure signature mismatch with the database and sent argument names', async () => {
+    const databaseError = Object.assign(new Error('Incorrect number of arguments for PROCEDURE'), {
+      code: 'ER_SP_WRONG_NO_OF_ARGS',
+      errno: 1318,
+      sqlState: '42000',
+      databaseName: 'pozolito',
+    });
+    const { service, repository } = createService({
+      parametersSchema: {
+        schemaVersion: 1,
+        parameters: [{ name: 'p_tenant', type: 'STRING', required: false }],
+      },
+      procedureParams: {
+        schemaVersion: 1,
+        parameters: [{ name: 'p_tenant', type: 'STRING', source: 'STATIC', value: '*', required: false }],
+      },
+    });
+    vi.mocked(repository.execute).mockRejectedValue(databaseError);
+
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, 'Teams Summary')).rejects.toMatchObject({
+      code: 'DASHBOARD_PANEL_PROCEDURE_ARGUMENT_COUNT_MISMATCH',
+      statusCode: 503,
+      message: expect.stringContaining('pozolito'),
+      context: {
+        companyCode: company.code,
+        panelName: 'Teams Summary',
+        procedureName: 'sp_dash_AVG_Calls_Duration',
+        database: 'pozolito',
+        expectedArgumentCount: 1,
+        expectedArgumentNames: ['p_tenant'],
+        databaseError: {
+          code: 'ER_SP_WRONG_NO_OF_ARGS',
+          number: 1318,
+          sqlState: '42000',
+        },
+      },
     });
   });
 
@@ -269,9 +351,7 @@ describe('Dashboard Panel execution', () => {
     const { service, repository } = createService();
     vi.mocked(repository.execute).mockRejectedValue(databaseError);
 
-    await expect(
-      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, 'Teams Calls'),
-    ).rejects.toMatchObject({
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, 'Teams Calls')).rejects.toMatchObject({
       code: 'DASHBOARD_PANEL_EXECUTION_FAILED',
       context: {
         panelName: 'Teams Calls',
@@ -311,14 +391,7 @@ describe('Dashboard Panel execution', () => {
     );
 
     await expect(
-      service.execute(
-        company,
-        dashboardGuid,
-        tabGuid,
-        panelGuid,
-        { email: 'person@example.com', status: 'active' },
-        userGuid,
-      ),
+      service.execute(company, dashboardGuid, tabGuid, panelGuid, { email: 'person@example.com', status: 'active' }, userGuid),
     ).rejects.toMatchObject({
       context: {
         database: 'pozolito',

@@ -50,24 +50,26 @@ beforeEach(() => {
     code,
     status: 'ACTIVE',
   }));
-  mocks.companyAccess.mockImplementation(async (_userGuid: string, companyGuid: string) =>
-    companyGuid === authorizedCompanyGuid ? { id: 8 } : undefined,
-  );
+  mocks.companyAccess.mockImplementation(async (_userGuid: string, companyGuid: string) => (companyGuid === authorizedCompanyGuid ? { id: 8 } : undefined));
   mocks.getCompanyManagementUserProfile.mockResolvedValue('Visor');
-  mocks.listDashboards.mockImplementation(async (request, reply) => reply.code(200).send({
-    success: true,
-    message: 'Dashboards obtenidos correctamente.',
-    data: [],
-    errors: [],
-    meta: { requestId: request.id },
-  }));
-  mocks.metadataSchema.mockImplementation(async (request, reply) => reply.code(200).send({
-    success: true,
-    message: 'Metadata loaded.',
-    data: { tables: [], columns: [], indexes: [], relationships: [] },
-    errors: [],
-    meta: { requestId: request.id },
-  }));
+  mocks.listDashboards.mockImplementation(async (request, reply) =>
+    reply.code(200).send({
+      success: true,
+      message: 'Dashboards obtenidos correctamente.',
+      data: [],
+      errors: [],
+      meta: { requestId: request.id },
+    }),
+  );
+  mocks.metadataSchema.mockImplementation(async (request, reply) =>
+    reply.code(200).send({
+      success: true,
+      message: 'Metadata loaded.',
+      data: { tables: [], columns: [], indexes: [], relationships: [] },
+      errors: [],
+      meta: { requestId: request.id },
+    }),
+  );
 });
 
 afterEach(() => {
@@ -76,7 +78,7 @@ afterEach(() => {
 });
 
 describe('Dashboard central database routing', () => {
-  it('continues past the synchronous KindTech context hook into the metadata handler', async () => {
+  it('continues through company authorization into the metadata handler', async () => {
     const app = await buildApp();
 
     try {
@@ -84,10 +86,14 @@ describe('Dashboard central database routing', () => {
       const response = await app.inject({
         method: 'GET',
         url: '/api/v1/dashboard-metadata/schema',
-        headers: { authorization: `Bearer ${token}` },
+        headers: {
+          authorization: `Bearer ${token}`,
+          'x-company-code': 'AUTHORIZED',
+        },
       });
 
       expect(response.statusCode).toBe(200);
+      expect(mocks.companyAccess).toHaveBeenCalledWith('user-guid', authorizedCompanyGuid);
       expect(mocks.metadataSchema).toHaveBeenCalledOnce();
     } finally {
       await app.close();

@@ -8,6 +8,7 @@ declare module 'fastify' {
     principal?: Principal;
     company?: CompanyContext;
     dashboardCanManage?: boolean;
+    dashboardProfile?: 'Admin' | 'Editor' | 'Visor';
   }
 }
 
@@ -28,11 +29,15 @@ export async function resolveKindTechDashboardReadAccess(request: FastifyRequest
 
 export async function requireKindTechDashboardAdmin(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!request.principal?.platformAdmin) {
-    reply.code(403).send(buildErrorResponse(
-      'Acceso denegado.',
-      [createError('PERMISSION_DENIED', 'Solo la administración de KindTech puede modificar Dashboards.')],
-      request.id,
-    ));
+    reply
+      .code(403)
+      .send(
+        buildErrorResponse(
+          'Acceso denegado.',
+          [createError('PERMISSION_DENIED', 'Solo la administración de KindTech puede modificar Dashboards.')],
+          request.id,
+        ),
+      );
     return;
   }
   request.dashboardCanManage = true;
@@ -110,10 +115,12 @@ export async function resolveCompany(request: FastifyRequest, reply: FastifyRepl
 export async function resolveDashboardReadAccess(request: FastifyRequest, reply: FastifyReply) {
   if (request.principal?.platformAdmin) {
     request.dashboardCanManage = true;
+    request.dashboardProfile = 'Admin';
     return;
   }
 
   const profile = await getCompanyManagementUserProfile(request.principal!.sub);
+  request.dashboardProfile = profile;
   if (profile === 'Admin' || profile === 'Editor') {
     request.dashboardCanManage = true;
     return;

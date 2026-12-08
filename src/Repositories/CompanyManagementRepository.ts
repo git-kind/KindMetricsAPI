@@ -6,6 +6,7 @@ import type { CompanyManagementDto } from '../Models/Companies/CompanyManagement
 import { companyCredentialService } from '../Services/CompanyCredentialService.js';
 import { companyDatabaseInitializer } from '../Services/CompanyDatabaseInitializer.js';
 import { callRows } from './StoredProcedures/ProcedureExecutor.js';
+import { listAvailableCompanies } from './UserCompanyAccessRepository.js';
 
 type CompanyRow = RowDataPacket & {
   id: number | string;
@@ -216,6 +217,14 @@ export async function listCompanies(): Promise<CompanyManagementDto[]> {
   }));
 }
 
+export async function listCompaniesForUser(userGuid: string): Promise<CompanyManagementDto[]> {
+  const availableCompanies = await listAvailableCompanies(userGuid);
+  if (availableCompanies.length === 0) return [];
+
+  const availableCompanyIds = new Set(availableCompanies.map((company) => company.id));
+  return (await listCompanies()).filter((company) => availableCompanyIds.has(company.id));
+}
+
 export async function getCompanyManagementUserProfile(guid: string): Promise<'Admin' | 'Editor' | 'Visor' | undefined> {
   const [row] = await callRows<CompanyProfileRow>('sp_company_management_user_profile', [guid]);
   return row?.perfil;
@@ -239,6 +248,12 @@ export async function resolveCompanyByCode(code: string) {
 export async function getCompanyById(id: number): Promise<CompanyManagementDto | undefined> {
   const [row] = await callRows<CompanyRow>('sp_company_management_get_by_id', [id]);
   return row ? toDto(row) : undefined;
+}
+
+export async function getCompanyByIdForUser(id: number, userGuid: string): Promise<CompanyManagementDto | undefined> {
+  const availableCompanies = await listAvailableCompanies(userGuid);
+  if (!availableCompanies.some((company) => company.id === id)) return undefined;
+  return getCompanyById(id);
 }
 
 export async function createCompany(input: CompanyInput): Promise<CompanyManagementDto> {

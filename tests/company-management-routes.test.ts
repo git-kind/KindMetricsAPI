@@ -1,4 +1,27 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const serviceMocks = vi.hoisted(() => ({
+  getUserProfile: vi.fn(),
+  list: vi.fn(),
+  listForUser: vi.fn(),
+  getById: vi.fn(),
+  getByIdForUser: vi.fn(),
+}));
+
+vi.mock('../src/Services/CompanyManagementService.js', () => ({
+  CompanyManagementService: class {
+    getUserProfile = serviceMocks.getUserProfile;
+    list = serviceMocks.list;
+    listForUser = serviceMocks.listForUser;
+    getById = serviceMocks.getById;
+    getByIdForUser = serviceMocks.getByIdForUser;
+  },
+}));
+
+vi.mock('../src/Middleware/CompanyManagementAccess.js', () => ({
+  requireCompanyManagementProfile: () => async () => {},
+}));
+
 import { buildApp } from '../src/app.js';
 
 const previousSecret = process.env.JWT_SECRET;
@@ -8,7 +31,75 @@ afterEach(() => {
   else process.env.JWT_SECRET = previousSecret;
 });
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.JWT_SECRET = 'test-secret-with-more-than-32-bytes';
+});
+
 describe('Company management routes', () => {
+  it('limits company listings for Visor users to their assigned companies', async () => {
+    serviceMocks.getUserProfile.mockResolvedValue('Visor');
+    serviceMocks.listForUser.mockResolvedValue([]);
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'visor-user-guid', platformAdmin: false });
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/companies/management',
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(serviceMocks.listForUser).toHaveBeenCalledWith('visor-user-guid');
+      expect(serviceMocks.list).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('preserves unrestricted company listings for Admin users', async () => {
+    serviceMocks.getUserProfile.mockResolvedValue('Admin');
+    serviceMocks.list.mockResolvedValue([]);
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'admin-user-guid', platformAdmin: false });
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/companies/management',
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(serviceMocks.list).toHaveBeenCalledOnce();
+      expect(serviceMocks.listForUser).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('uses the assigned-company lookup for Visor company detail requests', async () => {
+    serviceMocks.getUserProfile.mockResolvedValue('Visor');
+    serviceMocks.getByIdForUser.mockResolvedValue(undefined);
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'visor-user-guid', platformAdmin: false });
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/companies/management/99',
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(serviceMocks.getByIdForUser).toHaveBeenCalledWith(99, 'visor-user-guid');
+      expect(serviceMocks.getById).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('identifies required company fields missing from the provisioning request', async () => {
     process.env.JWT_SECRET = 'test-secret-with-more-than-32-bytes';
     const app = await buildApp();
@@ -21,11 +112,7 @@ describe('Company management routes', () => {
       });
 
       expect(response.statusCode).toBe(400);
-      expect(response.json().errors.map((error: { field?: string }) => error.field)).toEqual([
-        'name',
-        'code',
-        'razon_social',
-      ]);
+      expect(response.json().errors.map((error: { field?: string }) => error.field)).toEqual(['name', 'code', 'razon_social']);
     } finally {
       await app.close();
     }

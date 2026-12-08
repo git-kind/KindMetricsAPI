@@ -6,6 +6,34 @@ import { CompanyDatabaseRepository, type ProcedureParameter } from '../CompanyDa
 import { DashboardDataScopesRepository } from './DashboardDataScopesRepository.js';
 import { KindTechDatabaseRepository } from '../KindTechDatabaseRepository.js';
 
+function getCentralDataScopeMigrationError(error: unknown, databaseName: string): AppError | null {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  if (code !== 'ER_NO_SUCH_TABLE' && code !== 'ER_BAD_FIELD_ERROR') {
+    return null;
+  }
+
+  const message =
+    error && typeof error === 'object'
+      ? String('sqlMessage' in error && typeof error.sqlMessage === 'string' ? error.sqlMessage : 'message' in error ? error.message : '')
+      : '';
+  if (message.includes('user_company_reseller_access')) {
+    return new AppError(`La base central "${databaseName}" requiere DataBaseScripts/0029-user-company-reseller-access.sql.`, {
+      statusCode: 503,
+      code: 'USER_COMPANY_RESELLER_ACCESS_MIGRATION_REQUIRED',
+      cause: error,
+    });
+  }
+
+  return new AppError(
+    `La base central "${databaseName}" tiene un esquema de scopes incompatible o incompleto (${message}). Verifica MYSQL_DATABASE y aplica DataBaseScripts/0030-reconcile-company-data-scopes.sql en esa base.`,
+    {
+      statusCode: 503,
+      code: 'DASHBOARD_DATA_SCOPES_MIGRATION_REQUIRED',
+      cause: error,
+    },
+  );
+}
+
 export type DashboardPanelExecutionConfig = {
   panelGuid: string;
   panelType: string;
@@ -33,9 +61,7 @@ export class DashboardPanelExecutionRepository {
   ) {}
 
   async getConfig(company: CompanyContext, dashboardGuid: string, tabGuid: string, panelGuid: string) {
-    const row = (
-      await this.catalogDatabase.callRows<ExecutionConfigRow>(company, 'sp_dashboard_panel_execution_get', [dashboardGuid, tabGuid, panelGuid])
-    )[0];
+    const row = (await this.catalogDatabase.callRows<ExecutionConfigRow>(company, 'sp_dashboard_panel_execution_get', [dashboardGuid, tabGuid, panelGuid]))[0];
     if (!row) return undefined;
     const parse = (value: unknown) => (typeof value === 'string' ? (JSON.parse(value) as unknown) : value);
     return {
@@ -56,23 +82,13 @@ export class DashboardPanelExecutionRepository {
     } satisfies DashboardPanelExecutionConfig;
   }
 
-  async assertDataScopeAuthorized(
-    company: CompanyContext,
-    dataScopeId: string | number,
-    userGuid: string,
-  ): Promise<void> {
+  async assertDataScopeAuthorized(company: CompanyContext, dataScopeId: string | number, userGuid: string): Promise<void> {
     let activeReseller: boolean;
     try {
       activeReseller = await this.dataScopesRepository.isActiveResellerForCompany(company, dataScopeId);
     } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-      if (code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR') {
-        throw new AppError('La base central requiere la migración 0019-dashboard-data-scopes.sql.', {
-          statusCode: 503,
-          code: 'DASHBOARD_DATA_SCOPES_MIGRATION_REQUIRED',
-          cause: error,
-        });
-      }
+      const migrationError = getCentralDataScopeMigrationError(error, this.catalogDatabase.getConnectionDetails().database);
+      if (migrationError) throw migrationError;
       throw error;
     }
     if (!activeReseller) {
@@ -80,6 +96,24 @@ export class DashboardPanelExecutionRepository {
         statusCode: 403,
         code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
       });
+    }
+
+    try {
+      const access = await this.dataScopesRepository.getUserResellerAccess(company, dataScopeId, userGuid);
+      if (access.configured) {
+        if (access.allowed) return;
+        throw new AppError('El usuario no tiene acceso al reseller seleccionado.', {
+          statusCode: 403,
+          code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+        });
+      }
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR') {
+        const migrationError = getCentralDataScopeMigrationError(error, this.catalogDatabase.getConnectionDetails().database);
+        if (migrationError) throw migrationError;
+      }
+      throw error;
     }
 
     let rows: RowDataPacket[];

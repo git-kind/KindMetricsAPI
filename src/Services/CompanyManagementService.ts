@@ -2,8 +2,10 @@ import {
   createCompany,
   deactivateCompany,
   getCompanyById,
+  getCompanyByIdForUser,
   getCompanyManagementUserProfile,
   listCompanies,
+  listCompaniesForUser,
   provisionCompanyDatabase,
   updateCompany,
 } from '../Repositories/CompanyManagementRepository.js';
@@ -17,8 +19,16 @@ export class CompanyManagementService {
     return listCompanies();
   }
 
+  listForUser(userGuid: string) {
+    return listCompaniesForUser(userGuid);
+  }
+
   getById(id: number) {
     return getCompanyById(id);
+  }
+
+  getByIdForUser(id: number, userGuid: string) {
+    return getCompanyByIdForUser(id, userGuid);
   }
 
   provisionDatabase(companyId: number, input: Parameters<typeof provisionCompanyDatabase>[1]) {

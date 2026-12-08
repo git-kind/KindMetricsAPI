@@ -6,7 +6,8 @@ const service = new DashboardDataScopesService();
 
 export class DashboardDataScopesController {
   async listResellers(request: FastifyRequest, reply: FastifyReply) {
-    const data = await service.listResellers(request.company!);
+    const userGuid = request.principal!.platformAdmin === true ? undefined : request.principal!.sub;
+    const data = await service.listResellers(request.company!, userGuid);
     return reply.code(200).send(buildSuccessResponse(data, request.id, 'Resellers obtenidos correctamente.'));
   }
 }

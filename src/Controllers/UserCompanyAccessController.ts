@@ -8,9 +8,16 @@ import {
   userCompanyAccessUpdateApiResponseSchema,
   updateUserCompanyAccessSchema,
 } from '../Models/Companies/UserCompanyAccessDto.js';
+import {
+  userCompanyResellerAccessApiResponseSchema,
+  userCompanyResellerAccessParamsSchema,
+  updateUserCompanyResellerAccessSchema,
+} from '../Models/Companies/UserCompanyResellerAccessDto.js';
 import { UserCompanyAccessService } from '../Services/UserCompanyAccessService.js';
+import { UserCompanyResellerAccessService } from '../Services/UserCompanyResellerAccessService.js';
 
 const service = new UserCompanyAccessService();
+const resellerAccessService = new UserCompanyResellerAccessService();
 
 function validationErrors(error: { issues: { message: string; path: PropertyKey[] }[] }) {
   return error.issues.map((issue) =>
@@ -97,6 +104,77 @@ export async function userCompanyAccessRoutes(app: FastifyInstance) {
           request.id,
           'Accesos del usuario actualizados correctamente.',
         ),
+      );
+    },
+  );
+
+  app.get(
+    '/companies/management/user-access/:userGuid/companies/:companyId/resellers',
+    {
+      preHandler: adminHooks,
+      schema: {
+        tags: ['Company user access'],
+        response: {
+          200: userCompanyResellerAccessApiResponseSchema,
+          400: userCompanyResellerAccessApiResponseSchema,
+          401: userCompanyResellerAccessApiResponseSchema,
+          403: userCompanyResellerAccessApiResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const params = userCompanyResellerAccessParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send(
+          buildErrorResponse('Identificador inválido.', validationErrors(params.error), request.id),
+        );
+      }
+      const access = await resellerAccessService.list(
+        params.data.userGuid,
+        params.data.companyId,
+      );
+      return reply.code(200).send(
+        buildSuccessResponse(access, request.id, 'Accesos a resellers obtenidos correctamente.'),
+      );
+    },
+  );
+
+  app.put(
+    '/companies/management/user-access/:userGuid/companies/:companyId/resellers',
+    {
+      preHandler: adminHooks,
+      schema: {
+        tags: ['Company user access'],
+        response: {
+          200: userCompanyResellerAccessApiResponseSchema,
+          400: userCompanyResellerAccessApiResponseSchema,
+          401: userCompanyResellerAccessApiResponseSchema,
+          403: userCompanyResellerAccessApiResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const params = userCompanyResellerAccessParamsSchema.safeParse(request.params);
+      const body = updateUserCompanyResellerAccessSchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        return reply.code(400).send(
+          buildErrorResponse(
+            'Existen errores de validación.',
+            [
+              ...(!params.success ? validationErrors(params.error) : []),
+              ...(!body.success ? validationErrors(body.error) : []),
+            ],
+            request.id,
+          ),
+        );
+      }
+      const access = await resellerAccessService.replace(
+        params.data.userGuid,
+        params.data.companyId,
+        body.data.resellerIds,
+      );
+      return reply.code(200).send(
+        buildSuccessResponse(access, request.id, 'Accesos a resellers actualizados correctamente.'),
       );
     },
   );
