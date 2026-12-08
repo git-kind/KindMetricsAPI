@@ -3,6 +3,7 @@ import type { CompanyContext } from '../Models/Common.js';
 import type { CreateDashboardResourceDto, ReplaceDashboardTabResourcesDto, UpdateDashboardResourceDto } from '../Models/Dashboards/DashboardResourceDto.js';
 import { actorId as resolveActorId } from '../Repositories/StoredProcedures/ActorRepository.js';
 import { DashboardResourcesRepository } from '../Repositories/Dashboards/DashboardResourcesRepository.js';
+import { DashboardProceduresService } from './DashboardProceduresService.js';
 
 function resourceError(error: unknown): never {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -17,7 +18,10 @@ function resourceError(error: unknown): never {
 }
 
 export class DashboardResourcesService {
-  constructor(private readonly repository = new DashboardResourcesRepository()) {}
+  constructor(
+    private readonly repository = new DashboardResourcesRepository(),
+    private readonly dashboardProcedures = new DashboardProceduresService(),
+  ) {}
 
   async list(company: CompanyContext, dashboardGuid: string, type?: string, status?: string) {
     try {
@@ -129,6 +133,19 @@ export class DashboardResourcesService {
 
   async listTabProcedures(company: CompanyContext, dashboardGuid: string, tabGuid: string) {
     return this.repository.listTabProcedures(company, dashboardGuid, tabGuid);
+  }
+
+  async listTabPanelProcedures(
+    company: CompanyContext,
+    dashboardGuid: string,
+    tabGuid: string,
+    userGuid: string,
+  ) {
+    await this.dashboardProcedures.list(
+      { ...company, code: 'k1ndt3ch' },
+      userGuid,
+    );
+    return this.repository.listTabPanelProcedures(company, dashboardGuid, tabGuid);
   }
 
   async replaceTabProcedures(company: CompanyContext, dashboardGuid: string, tabGuid: string, input: ReplaceDashboardTabResourcesDto, userGuid: string) {

@@ -142,6 +142,35 @@ export class DashboardResourcesRepository {
     return rows.map(toResource);
   }
 
+  async listTabPanelProcedures(company: CompanyContext, dashboardGuid: string, tabGuid: string) {
+    const rows = await this.database.queryRows<ResourceRow>(
+      company,
+      `SELECT dp.guid, dp.procedure_name, dp.description, dp.parameters_schema,
+              dp.result_schema, dp.status, dp.execution_timeout_seconds, dp.version
+       FROM dashboards d
+       JOIN dashboard_tabs t ON t.dashboard_id = d.id
+       JOIN dashboard_tab_resources tr ON tr.tab_id = t.id
+       JOIN dashboard_resources r ON r.id = tr.resource_id AND r.dashboard_id = d.id
+       JOIN dashboard_procedures dp ON dp.procedure_name = r.resource_name
+       WHERE d.guid = ? AND t.guid = ?
+         AND r.resource_type = 'PROCEDURE' AND r.status = 'ACTIVE'
+         AND dp.status = 'ACTIVE'
+         AND dp.procedure_name REGEXP '^sp_dash_[A-Za-z0-9_]{1,112}$'
+       ORDER BY dp.procedure_name`,
+      [dashboardGuid, tabGuid],
+    );
+    return rows.map((row) => ({
+      guid: String(row.guid),
+      procedureName: String(row.procedure_name),
+      description: row.description == null ? null : String(row.description),
+      parametersSchema: parseJson(row.parameters_schema),
+      resultSchema: parseJson(row.result_schema),
+      status: 'ACTIVE' as const,
+      executionTimeoutSeconds: Number(row.execution_timeout_seconds),
+      version: Number(row.version),
+    }));
+  }
+
   async replaceTabProcedures(company: CompanyContext, dashboardGuid: string, tabGuid: string, input: ReplaceDashboardTabResourcesDto, actor: number) {
     return this.database.withTransaction(async (connection) => {
       const [tabRows] = await connection.execute<ResourceRow[]>(

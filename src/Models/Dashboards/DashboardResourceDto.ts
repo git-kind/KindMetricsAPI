@@ -223,6 +223,25 @@ export const dashboardResourceListApiResponseSchema = z.object({
   meta: z.object({ requestId: z.string() }),
 });
 
+const dashboardTabPanelProcedureSchema = z.object({
+  guid,
+  procedureName: z.string().regex(/^sp_dash_[A-Za-z0-9_]{1,112}$/),
+  description: z.string().nullable(),
+  parametersSchema: procedureParameters,
+  resultSchema,
+  status: z.literal('ACTIVE'),
+  executionTimeoutSeconds: z.number().int().positive().max(300),
+  version: z.number().int().positive().safe(),
+});
+
+export const dashboardTabPanelProcedureListApiResponseSchema = z.object({
+  success: z.boolean(),
+  message: z.string(),
+  data: z.array(dashboardTabPanelProcedureSchema).nullable(),
+  errors: z.array(z.object({ code: z.string(), message: z.string(), field: z.string().optional() })),
+  meta: z.object({ requestId: z.string() }),
+});
+
 export type CreateDashboardResourceDto = z.infer<typeof createDashboardResourceSchema>;
 export type UpdateDashboardResourceDto = z.infer<typeof updateDashboardResourceSchema>;
 export type ReplaceDashboardTabResourcesDto = z.infer<typeof replaceDashboardTabResourcesSchema>;

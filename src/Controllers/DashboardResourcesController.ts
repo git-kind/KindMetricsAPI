@@ -115,6 +115,20 @@ export class DashboardResourcesController {
     return reply.code(200).send(buildSuccessResponse(data, request.id, 'Procedimientos de la pestaña obtenidos correctamente.'));
   }
 
+  async listTabPanelProcedures(request: FastifyRequest, reply: FastifyReply) {
+    const params = dashboardTabResourcesParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send(buildErrorResponse('Existen errores de validación.', validationErrors(params.error), request.id));
+    }
+    const data = await service.listTabPanelProcedures(
+      request.company!,
+      params.data.dashboardGuid,
+      params.data.tabGuid,
+      request.principal!.sub,
+    );
+    return reply.code(200).send(buildSuccessResponse(data, request.id, 'Procedimientos de Panel de la pestaña obtenidos correctamente.'));
+  }
+
   async replaceTabProcedures(request: FastifyRequest, reply: FastifyReply) {
     const params = dashboardTabResourcesParamsSchema.safeParse(request.params);
     const input = replaceDashboardTabResourcesSchema.safeParse(request.body);
