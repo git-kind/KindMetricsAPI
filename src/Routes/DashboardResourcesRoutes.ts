@@ -9,6 +9,7 @@ import {
   dashboardResourceListQuerySchema,
   dashboardResourceParamsSchema,
   dashboardTabResourcesParamsSchema,
+  dashboardTabPanelProcedureListApiResponseSchema,
   deleteDashboardResourceQuerySchema,
   replaceDashboardTabResourcesSchema,
   updateDashboardResourceSchema,
@@ -100,6 +101,19 @@ export async function dashboardResourcesRoutes(app: FastifyInstance) {
       },
     },
     (request, reply) => dashboardResourcesController.listTabProcedures(request, reply),
+  );
+  app.get(
+    '/dashboards/:dashboardGuid/tabs/:tabGuid/panel-procedures',
+    {
+      preHandler: [...read],
+      schema: {
+        tags,
+        security,
+        params: dashboardTabResourcesParamsSchema,
+        response: { 200: dashboardTabPanelProcedureListApiResponseSchema },
+      },
+    },
+    (request, reply) => dashboardResourcesController.listTabPanelProcedures(request, reply),
   );
   app.put(
     '/dashboards/:dashboardGuid/tabs/:tabGuid/procedures',
