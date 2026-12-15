@@ -37,13 +37,8 @@ export interface CompanyDatabaseInitializationConfig {
 type ConnectionFactory = (options: ConnectionOptions) => Promise<Connection>;
 
 function getMigrationDirectory(): string {
-  const candidates = [
-    resolve(process.cwd(), 'DataBaseScripts'),
-    resolve(dirname(fileURLToPath(import.meta.url)), '../../DataBaseScripts'),
-  ];
-  const directory = candidates.find((candidate) =>
-    migrationFiles.every((file) => existsSync(resolve(candidate, file))),
-  );
+  const candidates = [resolve(process.cwd(), 'DataBaseScripts'), resolve(dirname(fileURLToPath(import.meta.url)), '../../DataBaseScripts')];
+  const directory = candidates.find((candidate) => migrationFiles.every((file) => existsSync(resolve(candidate, file))));
   if (!directory) {
     throw new AppError('No se encontraron los scripts para inicializar la base de la empresa.', {
       statusCode: 503,
@@ -80,7 +75,7 @@ export function splitSqlStatements(script: string): string[] {
   let buffer = '';
   const statements: string[] = [];
 
-  for (const line of script.split(/\r?\n/)) {
+  for (const line of stripSqlComments(script).split(/\r?\n/)) {
     const delimiterDirective = line.match(/^\s*DELIMITER\s+(\S+)\s*$/i);
     if (delimiterDirective) {
       const nextDelimiter = delimiterDirective[1];
@@ -103,6 +98,98 @@ export function splitSqlStatements(script: string): string[] {
   return statements;
 }
 
+function stripSqlComments(script: string): string {
+  let result = '';
+  let quote: "'" | '"' | '`' | undefined;
+  let lineComment = false;
+  let blockComment = false;
+
+  for (let index = 0; index < script.length; index += 1) {
+    const character = script[index]!;
+    const next = script[index + 1];
+
+    if (lineComment) {
+      if (character === '\n') {
+        lineComment = false;
+        result += character;
+      }
+      continue;
+    }
+
+    if (blockComment) {
+      if (character === '*' && next === '/') {
+        blockComment = false;
+        index += 1;
+      } else if (character === '\n') {
+        result += character;
+      }
+      continue;
+    }
+
+    if (quote) {
+      result += character;
+      if (character === '\\' && quote !== '`' && next !== undefined) {
+        result += next;
+        index += 1;
+      } else if (character === quote) {
+        if (next === quote) {
+          result += next;
+          index += 1;
+        } else {
+          quote = undefined;
+        }
+      }
+      continue;
+    }
+
+    if (character === "'" || character === '"' || character === '`') {
+      quote = character;
+      result += character;
+    } else if (character === '-' && next === '-' && (script[index + 2] ?? '').trim() === '') {
+      lineComment = true;
+      index += 1;
+    } else if (character === '#') {
+      lineComment = true;
+    } else if (character === '/' && next === '*') {
+      blockComment = true;
+      index += 1;
+    } else {
+      result += character;
+    }
+  }
+
+  return result;
+}
+
+function triggerCreationStatement(statement: string): { name: string; sql: string } | undefined {
+  const match = statement.match(/^\s*CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+(`(?:``|[^`])+`|[A-Za-z0-9_$]+)(?=\s|\()/i);
+  if (!match?.[1]) return undefined;
+  const name = match[1].startsWith('`') ? match[1].slice(1, -1).replaceAll('``', '`') : match[1];
+  return {
+    name,
+    sql: statement.replace(/^(\s*CREATE\s+TRIGGER)\s+IF\s+NOT\s+EXISTS\b/i, '$1'),
+  };
+}
+
+function migrationError(file: string, error: unknown): AppError {
+  const source =
+    error && typeof error === 'object' ? (error as { code?: unknown; errno?: unknown; sqlState?: unknown; sqlMessage?: unknown; message?: unknown }) : {};
+  const databaseCode = typeof source.code === 'string' ? source.code : typeof source.errno === 'number' ? String(source.errno) : undefined;
+  const databaseMessage = typeof source.sqlMessage === 'string' ? source.sqlMessage : typeof source.message === 'string' ? source.message : undefined;
+  const details = [databaseCode, databaseMessage].filter(Boolean).join(': ');
+  return new AppError(`No se pudo ejecutar la migración "${file}"${details ? ` (${details})` : ''}.`, {
+    statusCode: 503,
+    code: 'COMPANY_DATABASE_MIGRATION_FAILED',
+    cause: error,
+    context: {
+      migration: file,
+      ...(databaseCode ? { databaseErrorCode: databaseCode } : {}),
+      ...(typeof source.sqlState === 'string' ? { databaseSqlState: source.sqlState } : {}),
+      ...(databaseMessage ? { databaseErrorMessage: databaseMessage } : {}),
+    },
+  });
+}
+
 export class CompanyDatabaseInitializer {
   constructor(
     private readonly createConnection: ConnectionFactory = mysql.createConnection,
@@ -112,21 +199,25 @@ export class CompanyDatabaseInitializer {
   async initialize(config: CompanyDatabaseInitializationConfig): Promise<void> {
     const connection = await this.createConnection(connectionOptions(config));
     try {
-      const [identityRows] = await connection.query<(RowDataPacket & { database_name: string })[]>(
-        'SELECT DATABASE() AS database_name',
+      const [identityRows] = await connection.query<(RowDataPacket & { database_name: string | null; lower_case_table_names: number | string })[]>(
+        'SELECT DATABASE() AS database_name, @@lower_case_table_names AS lower_case_table_names',
       );
-      if (identityRows[0]?.database_name !== config.database) {
-        throw new AppError('La conexión no corresponde a la base de datos de la empresa.', {
-          statusCode: 503,
-          code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
-        });
+      const selectedDatabase = identityRows[0]?.database_name;
+      const lowerCaseTableNames = Number(identityRows[0]?.lower_case_table_names);
+      const databaseMatches =
+        selectedDatabase !== null &&
+        selectedDatabase !== undefined &&
+        (lowerCaseTableNames > 0 ? selectedDatabase.toLowerCase() === config.database.toLowerCase() : selectedDatabase === config.database);
+      if (!databaseMatches) {
+        throw new AppError(
+          `La conexión seleccionó la base "${selectedDatabase ?? '(ninguna)'}" en lugar de "${config.database}". Verifica que DB_COMPANY_HOST y DB_COMPANY_PORT apunten al mismo servidor MySQL donde se creó la base.`,
+          {
+            statusCode: 503,
+            code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
+          },
+        );
       }
-      if (
-        !config.scopeCode.trim() ||
-        config.scopeCode.length > 100 ||
-        !config.scopeName.trim() ||
-        config.scopeName.length > 150
-      ) {
+      if (!config.scopeCode.trim() || config.scopeCode.length > 100 || !config.scopeName.trim() || config.scopeName.length > 150) {
         throw new AppError('La identidad de la empresa para crear su ámbito INTERNAL es inválida.', {
           statusCode: 503,
           code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
@@ -135,14 +226,33 @@ export class CompanyDatabaseInitializer {
 
       for (const file of migrationFiles) {
         if (file === '02_Initialize_Internal_Data_Scopes.sql') {
-          await connection.query(
-            'SET @data_scope_company_code = ?, @data_scope_company_name = ?',
-            [config.scopeCode, config.scopeName],
-          );
+          await connection.query('SET @data_scope_company_code = ?, @data_scope_company_name = ?', [config.scopeCode, config.scopeName]);
         }
         const script = await readFile(resolve(this.migrationDirectory, file), 'utf8');
         for (const statement of splitSqlStatements(script)) {
-          await connection.query(statement);
+          const trigger = triggerCreationStatement(statement);
+          try {
+            if (trigger) {
+              const [existingTriggers] = await connection.query<RowDataPacket[]>(
+                'SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = ? LIMIT 1',
+                [trigger.name],
+              );
+              if (existingTriggers.length > 0) continue;
+              await connection.query(trigger.sql);
+            } else {
+              await connection.query(statement);
+            }
+          } catch (error) {
+            const databaseCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+            if (trigger && databaseCode === 'ER_BINLOG_CREATE_ROUTINE_NEED_SUPER') {
+              console.warn('Skipping tenant data-scope trigger creation because MySQL requires SUPER privileges while binary logging is enabled.', {
+                migration: file,
+                trigger: trigger.name,
+              });
+              continue;
+            }
+            throw migrationError(file, error);
+          }
         }
       }
     } finally {

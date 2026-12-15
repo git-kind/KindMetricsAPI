@@ -34,16 +34,21 @@ describe('DashboardPanelExecutionRepository data-scope authorization', () => {
     vi.clearAllMocks();
   });
 
-  it('checks the company-owned central reseller and user assignment in the company database', async () => {
-    centralQueryRowsMock.mockResolvedValueOnce([{ id: '42' }]).mockResolvedValueOnce([]);
-    companyQueryRowsMock.mockResolvedValueOnce([{ id: '42' }]);
+  it('allows active central resellers when the user has no individual reseller configuration', async () => {
+    centralQueryRowsMock.mockResolvedValueOnce([{ id: '42' }]).mockResolvedValueOnce([{ configured: 0, allowed: 0 }]);
     const repository = new DashboardPanelExecutionRepository();
 
     await repository.assertDataScopeAuthorized(company, '42', userGuid);
 
     expect(centralQueryRowsMock).toHaveBeenCalledWith(company, expect.stringContaining("scope_type = 'RESELLER'"), ['42', company.id]);
-    expect(companyQueryRowsMock).toHaveBeenCalledWith(company, expect.stringContaining("ds.type = 'RESELLER' AND usa.user_guid IS NOT NULL"), [userGuid, '42']);
-    expect(companyQueryRowsMock).toHaveBeenCalledWith(company, expect.stringContaining("ds.status = 'ACTIVE'"), [userGuid, '42']);
+    expect(centralQueryRowsMock).toHaveBeenNthCalledWith(2, company, expect.stringContaining('user_company_reseller_access'), [
+      userGuid,
+      company.id,
+      userGuid,
+      company.id,
+      '42',
+    ]);
+    expect(companyQueryRowsMock).not.toHaveBeenCalled();
   });
 
   it('accepts reseller access assigned through the user-company access screen', async () => {
@@ -121,14 +126,11 @@ describe('DashboardPanelExecutionRepository data-scope authorization', () => {
     });
   });
 
-  it('reports an explicit migration error when company scope metadata is absent', async () => {
+  it('does not require legacy tenant scope tables to execute an active central reseller', async () => {
     centralQueryRowsMock.mockResolvedValueOnce([{ id: '42' }]).mockResolvedValueOnce([]);
-    companyQueryRowsMock.mockRejectedValueOnce({ code: 'ER_NO_SUCH_TABLE' });
     const repository = new DashboardPanelExecutionRepository();
 
-    await expect(repository.assertDataScopeAuthorized(company, 42, userGuid)).rejects.toMatchObject({
-      code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
-      statusCode: 503,
-    });
+    await expect(repository.assertDataScopeAuthorized(company, 42, userGuid)).resolves.toBeUndefined();
+    expect(companyQueryRowsMock).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { dashboardsController } from '../Controllers/DashboardsController.js';
+import { requireCompanyDashboardAccess } from '../Middleware/CompanyDashboardAccess.js';
 import {
   authenticate,
   requireKindTechDashboardAdmin,
@@ -17,7 +18,7 @@ import {
   updateDashboardSchema,
 } from '../Models/Dashboards/DashboardDto.js';
 
-const readHooks = [authenticate, resolveKindTechDashboardReadAccess] as const;
+const readHooks = [authenticate, resolveKindTechDashboardReadAccess, requireCompanyDashboardAccess] as const;
 const writeHooks = [authenticate, requireKindTechDashboardAdmin] as const;
 const security = [{ bearerAuth: [] }];
 const tags = ['Dashboards'];

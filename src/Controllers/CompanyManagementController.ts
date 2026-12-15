@@ -6,6 +6,7 @@ import {
   companyManagementAccessResponseSchema,
   companyApiResponseSchema,
   companyIdParamsSchema,
+  createAndProvisionCompanySchema,
   createCompanySchema,
   provisionCompanyDatabaseSchema,
   updateCompanySchema,
@@ -95,6 +96,28 @@ export async function companyManagementRoutes(app: FastifyInstance) {
           .send(buildErrorResponse('Empresa no encontrada.', [createError('COMPANY_NOT_FOUND', 'La empresa solicitada no existe.')], request.id));
       }
       return reply.code(200).send(buildSuccessResponse(company, request.id, 'Empresa obtenida correctamente.'));
+    },
+  );
+
+  app.post(
+    '/companies/management/provision',
+    {
+      preHandler: adminHooks,
+      schema: {
+        tags: ['Company management'],
+        description: 'Registra la empresa y aprovisiona su base de datos; elimina el registro si el aprovisionamiento falla.',
+        body: createAndProvisionCompanySchema,
+        response: responseSchemas,
+      },
+    },
+    async (request, reply) => {
+      const parsed = createAndProvisionCompanySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send(buildErrorResponse('Existen errores de validación.', validationErrors(parsed.error), request.id));
+      }
+
+      const company = await service.createAndProvision(parsed.data);
+      return reply.code(201).send(buildSuccessResponse(company, request.id, 'Empresa y base de datos creadas correctamente.'));
     },
   );
 

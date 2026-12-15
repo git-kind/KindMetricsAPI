@@ -52,19 +52,21 @@ describe('CompanyDatabaseRepository connection errors', () => {
       code: 'ER_SP_DOES_NOT_EXIST',
     });
 
-    await expect(
-      repository.executeReadOnlyProcedureWithMetadata(
-        company,
-        'sp_dash_Missing',
-        [],
-        30,
-      ),
-    ).rejects.toMatchObject({
+    await expect(repository.executeReadOnlyProcedureWithMetadata(company, 'sp_dash_Missing', [], 30)).rejects.toMatchObject({
       statusCode: 404,
       code: 'COMPANY_DASHBOARD_PROCEDURE_NOT_FOUND',
       message: 'El procedimiento autorizado no existe en la base de datos de la empresa.',
       cause: { databaseName: 'pozolito', databaseUser: 'pozolito_api' },
     });
+  });
+
+  it('reads stored procedure definitions using a direct query', async () => {
+    const ddl = 'CREATE PROCEDURE `sp_dash_Calls`() BEGIN SELECT 1; END';
+    const query = vi.fn().mockResolvedValue([[{ 'Create Procedure': ddl }], []]);
+    mocks.getPool.mockResolvedValue({ query });
+
+    await expect(repository.getProcedureDdl(company, 'sp_dash_Calls')).resolves.toBe(ddl);
+    expect(query).toHaveBeenCalledWith('SHOW CREATE PROCEDURE `sp_dash_Calls`');
   });
 
   it('preserves unrelated stored procedure errors', async () => {

@@ -8,6 +8,7 @@ import {
   resolveKindTechContext,
   resolveKindTechDashboardReadAccess,
 } from '../Middleware/Security.js';
+import { requireCompanyDashboardAccess } from '../Middleware/CompanyDashboardAccess.js';
 import {
   createDashboardPanelSchema,
   dashboardPanelExecutionApiResponseSchema,
@@ -23,9 +24,9 @@ import {
   executeDashboardPanelSchema,
 } from '../Models/Dashboards/DashboardPanelDto.js';
 
-const centralRead = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess] as const;
+const centralRead = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess, requireCompanyDashboardAccess] as const;
 const centralWrite = [authenticate, resolveKindTechContext, requireKindTechDashboardAdmin] as const;
-const execute = [authenticate, resolveCompany, resolveDashboardReadAccess] as const;
+const execute = [authenticate, resolveCompany, resolveDashboardReadAccess, requireCompanyDashboardAccess] as const;
 const security = [{ bearerAuth: [] }];
 const executionSecurity = [{ bearerAuth: [], companyCode: [] }];
 const tags = ['Dashboard Panels'];

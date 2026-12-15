@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { RowDataPacket } from 'mysql2';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../Config/DatabaseConfig.js';
 import { AppError } from '../Errors/AppError.js';
 import type { CompanyManagementDto } from '../Models/Companies/CompanyManagementDto.js';
 import { companyCredentialService } from '../Services/CompanyCredentialService.js';
-import { companyDatabaseInitializer } from '../Services/CompanyDatabaseInitializer.js';
+import { companyConnectionManager } from '../Services/CompanyConnectionManager.js';
 import { callRows } from './StoredProcedures/ProcedureExecutor.js';
 import { listAvailableCompanies } from './UserCompanyAccessRepository.js';
 
@@ -20,6 +20,13 @@ type CompanyRow = RowDataPacket & {
   created_at: Date | string | null;
   estado: 'activo' | 'inactivo' | null;
   status: string;
+};
+
+type PendingCompanyCleanupRow = RowDataPacket & {
+  status: string;
+  db_name: string | null;
+  db_username: string | null;
+  db_password_encrypted: Buffer | null;
 };
 
 type CompanyProfileRow = RowDataPacket & {
@@ -48,6 +55,8 @@ type CompanyDatabaseInput = {
   database_password: string;
 };
 
+export type CreateAndProvisionCompanyInput = CompanyInput & CompanyDatabaseInput;
+
 type CompanyUpdateInput = Partial<CompanyInput> & {
   estado?: 'activo' | 'inactivo';
 };
@@ -73,11 +82,17 @@ function throwIfDuplicateCompanyCode(error: unknown): never {
   const sqlMessage = error && typeof error === 'object' && 'sqlMessage' in error ? error.sqlMessage : undefined;
 
   if (code === 'ER_SP_WRONG_NO_OF_ARGS') {
+    const database = process.env.MYSQL_DATABASE?.trim() || 'kindmetrics';
     throw new AppError(
-      'Los procedimientos de empresas están desactualizados. Aplica DataBaseScripts/0011-company-provisioning-procedure.sql y vuelve a intentar.',
+      `MySQL todavía tiene la versión anterior del procedimiento de aprovisionamiento. Ejecuta el script completo DataBaseScripts/0033-company-provisioning-only.sql en la base central "${database}" con “Ejecutar script” (Alt+X), verifica que finalice sin errores y reinicia el API.`,
       {
         statusCode: 503,
         code: 'COMPANY_PROCEDURE_MIGRATION_REQUIRED',
+        context: {
+          database,
+          procedure: 'sp_company_management_provision_database',
+          expectedParameters: 5,
+        },
       },
     );
   }
@@ -256,6 +271,149 @@ export async function getCompanyByIdForUser(id: number, userGuid: string): Promi
   return getCompanyById(id);
 }
 
+function hasDatabaseErrorCode(error: unknown, expectedCode: string): boolean {
+  let current = error;
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
+    if ('code' in current && current.code === expectedCode) return true;
+    current = 'cause' in current ? current.cause : undefined;
+  }
+  return false;
+}
+
+async function quoteMysqlValue(connection: PoolConnection, value: string): Promise<string> {
+  const [rows] = await connection.execute<(RowDataPacket & { quoted_value: string })[]>('SELECT QUOTE(?) AS quoted_value', [value]);
+  const quotedValue = rows[0]?.quoted_value;
+  if (!quotedValue) {
+    throw new AppError('No fue posible preparar la limpieza segura de los recursos de la empresa.', {
+      statusCode: 503,
+      code: 'COMPANY_PROVISIONING_CLEANUP_FAILED',
+    });
+  }
+  return quotedValue;
+}
+
+async function discardFailedCompanyProvisioning(companyId: number): Promise<boolean> {
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    const [rows] = await connection.execute<PendingCompanyCleanupRow[]>(
+      `SELECT status, db_name, db_username, db_password_encrypted
+       FROM companies
+       WHERE id = ?`,
+      [companyId],
+    );
+    const company = rows[0];
+    if (!company) return true;
+    if (company.status.trim().toUpperCase() !== 'INACTIVE') return false;
+
+    if (company.db_name !== null) {
+      if (!/^[A-Za-z0-9_$-]{1,64}$/.test(company.db_name)) {
+        throw new AppError('No se puede limpiar la base de datos asociada porque su nombre no es válido.', {
+          statusCode: 503,
+          code: 'COMPANY_PROVISIONING_CLEANUP_FAILED',
+        });
+      }
+
+      const [databaseRows] = await connection.execute<(RowDataPacket & { database_name: string })[]>(
+        'SELECT schema_name AS database_name FROM information_schema.schemata WHERE schema_name = ? LIMIT 1',
+        [company.db_name],
+      );
+      if (databaseRows.length > 0) {
+        const applicationUser = process.env.MYSQL_USER?.trim();
+        if (applicationUser && applicationUser.length <= 32) {
+          const quotedApplicationUser = await quoteMysqlValue(connection, applicationUser);
+          await connection.query(`REVOKE ALL PRIVILEGES, GRANT OPTION ON \`${company.db_name}\`.* FROM ${quotedApplicationUser}@'%'`);
+        }
+        await connection.query(`DROP DATABASE IF EXISTS \`${company.db_name}\``);
+      }
+    }
+
+    if (company.db_username !== null) {
+      if (!company.db_username.trim() || company.db_username.length > 32) {
+        throw new AppError('No se puede limpiar la cuenta asociada porque su nombre no es válido.', {
+          statusCode: 503,
+          code: 'COMPANY_PROVISIONING_CLEANUP_FAILED',
+        });
+      }
+      const quotedDatabaseUser = await quoteMysqlValue(connection, company.db_username);
+      await connection.query(`DROP USER IF EXISTS ${quotedDatabaseUser}@'%'`);
+    }
+
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [currentRows] = await connection.execute<PendingCompanyCleanupRow[]>(
+      `SELECT status, db_name, db_username, db_password_encrypted
+       FROM companies
+       WHERE id = ?
+       FOR UPDATE`,
+      [companyId],
+    );
+    const currentCompany = currentRows[0];
+    if (
+      !currentCompany ||
+      currentCompany.status.trim().toUpperCase() !== 'INACTIVE' ||
+      currentCompany.db_name !== company.db_name ||
+      currentCompany.db_username !== company.db_username ||
+      !Buffer.from(currentCompany.db_password_encrypted ?? []).equals(Buffer.from(company.db_password_encrypted ?? []))
+    ) {
+      await connection.rollback();
+      transactionStarted = false;
+      return false;
+    }
+
+    await connection.execute('DELETE FROM user_company_access WHERE company_id = ?', [companyId]);
+    const [result] = await connection.execute(
+      `DELETE FROM companies
+       WHERE id = ?
+         AND UPPER(TRIM(status)) = 'INACTIVE'
+         AND db_name <=> ?
+         AND db_username <=> ?
+         AND db_password_encrypted <=> ?`,
+      [companyId, company.db_name, company.db_username, company.db_password_encrypted],
+    );
+    await connection.commit();
+    transactionStarted = false;
+    return 'affectedRows' in result && result.affectedRows === 1;
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function removeFailedCompanyCatalogEntry(companyId: number): Promise<boolean> {
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [rows] = await connection.execute<(RowDataPacket & { status: string })[]>('SELECT status FROM companies WHERE id = ? FOR UPDATE', [companyId]);
+    const company = rows[0];
+    if (!company) {
+      await connection.commit();
+      transactionStarted = false;
+      return true;
+    }
+    if (company.status.trim().toUpperCase() !== 'INACTIVE') {
+      await connection.rollback();
+      transactionStarted = false;
+      return false;
+    }
+
+    await connection.execute('DELETE FROM user_company_access WHERE company_id = ?', [companyId]);
+    const [result] = await connection.execute("DELETE FROM companies WHERE id = ? AND UPPER(TRIM(status)) = 'INACTIVE'", [companyId]);
+    await connection.commit();
+    transactionStarted = false;
+    return 'affectedRows' in result && result.affectedRows === 1;
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export async function createCompany(input: CompanyInput): Promise<CompanyManagementDto> {
   const payload = {
     name: input.name,
@@ -282,7 +440,7 @@ export async function createCompany(input: CompanyInput): Promise<CompanyManagem
 export async function provisionCompanyDatabase(companyId: number, input: CompanyDatabaseInput): Promise<CompanyManagementDto> {
   const applicationUser = process.env.MYSQL_USER?.trim();
   if (!applicationUser) {
-    throw new AppError('MYSQL_USER no está configurado para conceder acceso a KindMetrics.', {
+    throw new AppError('MYSQL_USER no está configurado para la conexión central de KindMetrics.', {
       statusCode: 503,
       code: 'COMPANY_DATABASE_CONFIGURATION_INVALID',
     });
@@ -294,7 +452,7 @@ export async function provisionCompanyDatabase(companyId: number, input: Company
     });
   }
   if (applicationUser.toLowerCase() === input.database_user.toLowerCase()) {
-    throw new AppError('El usuario de la base de datos debe ser distinto al usuario de KindMetrics.', {
+    throw new AppError('El usuario dedicado de la empresa debe ser distinto al usuario de conexión central de KindMetrics.', {
       statusCode: 422,
       code: 'COMPANY_DATABASE_USER_CONFLICTS_WITH_APPLICATION_USER',
       field: 'database_user',
@@ -311,7 +469,6 @@ export async function provisionCompanyDatabase(companyId: number, input: Company
       input.database_user,
       encryptedPassword,
       input.database_password,
-      applicationUser,
     ]);
   } catch (error) {
     return throwIfDuplicateCompanyCode(error);
@@ -335,6 +492,96 @@ export async function provisionCompanyDatabase(companyId: number, input: Company
     return toDto(activeCompany);
   } catch (error) {
     return throwIfDuplicateCompanyCode(error);
+  }
+}
+
+export async function createAndProvisionCompany(input: CreateAndProvisionCompanyInput): Promise<CompanyManagementDto> {
+  const company = await createCompany({
+    name: input.name,
+    code: input.code,
+    razon_social: input.razon_social,
+    rfc: input.rfc,
+    direccion: input.direccion,
+    telefono: input.telefono,
+  });
+
+  try {
+    return await provisionCompanyDatabase(company.id, {
+      database_name: input.database_name,
+      database_user: input.database_user,
+      database_password: input.database_password,
+    });
+  } catch (provisioningError) {
+    try {
+      let poolCloseError: unknown;
+      try {
+        await companyConnectionManager.close(company.id);
+      } catch (error) {
+        poolCloseError = error;
+      }
+
+      let discarded = false;
+      try {
+        const [cleanupResult] = await callRows<{ discarded: number | string }>('sp_company_management_discard_failed_provisioning', [
+          company.id,
+          process.env.MYSQL_USER?.trim() || null,
+        ]);
+        discarded = Number(cleanupResult?.discarded) === 1;
+      } catch (cleanupError) {
+        if (!hasDatabaseErrorCode(cleanupError, 'ER_SP_DOES_NOT_EXIST')) throw cleanupError;
+        discarded = await discardFailedCompanyProvisioning(company.id);
+      }
+      if (!discarded) {
+        throw new AppError('La limpieza fue rechazada porque la empresa ya no está pendiente de aprovisionamiento o ya tiene una base de datos asociada.', {
+          statusCode: 409,
+          code: 'COMPANY_PROVISIONING_CLEANUP_NOT_ALLOWED',
+        });
+      }
+      if (poolCloseError) {
+        throw new AppError('La empresa se retiró, pero no fue posible cerrar su pool de conexiones.', {
+          statusCode: 503,
+          code: 'COMPANY_POOL_CLOSE_FAILED',
+          cause: poolCloseError,
+        });
+      }
+    } catch (cleanupError) {
+      const provisioningMessage = provisioningError instanceof Error ? provisioningError.message : 'Error desconocido durante el aprovisionamiento.';
+      const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : 'Error desconocido durante la limpieza.';
+      let catalogEntryRemoved = false;
+      try {
+        catalogEntryRemoved = await removeFailedCompanyCatalogEntry(company.id);
+      } catch (catalogCleanupError) {
+        const catalogCleanupMessage =
+          catalogCleanupError instanceof Error ? catalogCleanupError.message : 'Error desconocido al retirar el registro del catálogo.';
+        throw new AppError(`${provisioningMessage} No se pudo retirar del catálogo el registro de la empresa: ${catalogCleanupMessage}.`, {
+          statusCode: 503,
+          code: 'COMPANY_PROVISIONING_CLEANUP_FAILED',
+          cause: provisioningError,
+          context: { companyId: company.id, cleanupError: cleanupMessage, catalogCleanupError: catalogCleanupMessage },
+        });
+      }
+      if (catalogEntryRemoved) {
+        throw new AppError(
+          `${provisioningMessage} El registro de empresa fue retirado del catálogo, pero no se pudo completar la limpieza de recursos: ${cleanupMessage}.`,
+          {
+            statusCode: 503,
+            code: 'COMPANY_PROVISIONING_RESOURCES_CLEANUP_FAILED',
+            cause: provisioningError,
+            context: { companyId: company.id, cleanupError: cleanupMessage },
+          },
+        );
+      }
+      throw new AppError(`${provisioningMessage} Además, no se pudo completar la limpieza de la empresa: ${cleanupMessage}.`, {
+        statusCode: 503,
+        code: 'COMPANY_PROVISIONING_CLEANUP_FAILED',
+        cause: provisioningError,
+        context: {
+          companyId: company.id,
+          cleanupError: cleanupMessage,
+        },
+      });
+    }
+    throw provisioningError;
   }
 }
 

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { createConnectionMock, queryMock, endMock } = vi.hoisted(() => ({
@@ -25,7 +26,9 @@ describe('CompanyDatabaseInitializer', () => {
     process.env.DB_COMPANY_PORT = '3307';
     process.env.DB_COMPANY_SSL = 'true';
     queryMock.mockImplementation((sql: string) =>
-      sql === 'SELECT DATABASE() AS database_name' ? Promise.resolve([[{ database_name: 'tenant_db' }], []]) : Promise.resolve([[], []]),
+      sql === 'SELECT DATABASE() AS database_name, @@lower_case_table_names AS lower_case_table_names'
+        ? Promise.resolve([[{ database_name: 'tenant_db', lower_case_table_names: 0 }], []])
+        : Promise.resolve([[], []]),
     );
     endMock.mockResolvedValue(undefined);
     createConnectionMock.mockResolvedValue({ query: queryMock, end: endMock });
@@ -56,6 +59,30 @@ describe('CompanyDatabaseInitializer', () => {
     );
 
     expect(statements).toEqual(['CREATE TABLE sample (id INT)', 'CREATE PROCEDURE sp_sample()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND', 'SELECT 3']);
+  });
+
+  it('does not split statements on semicolons inside SQL comments', () => {
+    const statements = splitSqlStatements(
+      [
+        '-- MySQL 8.4 / KindMetrics: procedures de paneles.',
+        '-- Ejecutar el archivo como script; seleccionar previamente la BD de empresa.',
+        '-- No modifica estructura; conserva los datos existentes.',
+        'DELIMITER $$',
+        'DROP PROCEDURE IF EXISTS sp_dashboard_panel_create$$',
+        'DELIMITER ;',
+      ].join('\n'),
+    );
+
+    expect(statements).toEqual(['DROP PROCEDURE IF EXISTS sp_dashboard_panel_create']);
+  });
+
+  it('parses the dashboard panel migration without sending comment text as SQL', async () => {
+    const script = await readFile('DataBaseScripts/0011-dashboard-dummy-panels.sql', 'utf8');
+    const statements = splitSqlStatements(script);
+
+    expect(statements[0]).toBe('DROP PROCEDURE IF EXISTS sp_dashboard_panel_create');
+    expect(statements.some((statement) => statement.includes('seleccionar previamente la BD de empresa'))).toBe(false);
+    expect(statements.some((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_panel_create'))).toBe(true);
   });
 
   it('runs dashboard, tab, panel, and procedure migrations on the tenant connection', async () => {
@@ -93,7 +120,7 @@ describe('CompanyDatabaseInitializer', () => {
       'CREATE PROCEDURE sp_dashboard_procedure_create',
       'CREATE TABLE IF NOT EXISTS `data_scopes`',
       'CREATE TABLE IF NOT EXISTS `user_data_scope_access`',
-      'CREATE TRIGGER IF NOT EXISTS `trg_data_scopes_prevent_internal_delete`',
+      'CREATE TRIGGER `trg_data_scopes_prevent_internal_delete`',
       'CREATE PROCEDURE `km_migration_seed_internal_data_scope`()',
     ];
     const statementIndexes = expectedMigrationStatements.map((expected) => statements.findIndex((statement) => statement.includes(expected)));
@@ -105,18 +132,12 @@ describe('CompanyDatabaseInitializer', () => {
     const panelCreate = [...statements].reverse().find((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_panel_create'));
     const panelUpdate = [...statements].reverse().find((statement) => statement.includes('CREATE PROCEDURE sp_dashboard_panel_update'));
     const procedureIdMigration = statements.find(
-      (statement) =>
-        statement.includes('ALTER TABLE dashboard_procedures') &&
-        statement.includes('MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'),
+      (statement) => statement.includes('ALTER TABLE dashboard_procedures') && statement.includes('MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'),
     );
     const tabIdMigration = statements.find(
-      (statement) =>
-        statement.includes('ALTER TABLE dashboard_tabs') &&
-        statement.includes('MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'),
+      (statement) => statement.includes('ALTER TABLE dashboard_tabs') && statement.includes('MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'),
     );
-    const dataScopesCreate = statements.findIndex((statement) =>
-      statement.includes('CREATE TABLE IF NOT EXISTS `data_scopes`'),
-    );
+    const dataScopesCreate = statements.findIndex((statement) => statement.includes('CREATE TABLE IF NOT EXISTS `data_scopes`'));
     expect(dataScopesCreate).toBeGreaterThan(statements.indexOf(panelCreate!));
     expect(procedureIdMigration).toBeDefined();
     expect(tabIdMigration).toBeDefined();
@@ -124,9 +145,9 @@ describe('CompanyDatabaseInitializer', () => {
     expect(statements.indexOf(procedureIdMigration!)).toBeGreaterThan(statements.indexOf(panelCreate!));
     expect(statements.indexOf(tabIdMigration!)).toBeGreaterThan(statements.indexOf(procedureIdMigration!));
     expect(statements.indexOf(tabIdMigration!)).toBeLessThan(dataScopesCreate);
-    expect(panelCreate).toContain("v_procedure_id IS NOT NULL AND");
+    expect(panelCreate).toContain('v_procedure_id IS NOT NULL AND');
     expect(panelCreate).not.toContain("v_procedure_id IS NULL OR JSON_TYPE(JSON_EXTRACT(p_payload, '$.procedureParams'))");
-    expect(panelUpdate).toContain("v_procedure_id IS NULL");
+    expect(panelUpdate).toContain('v_procedure_id IS NULL');
     expect(procedureCreate).toContain('^sp_dash_[A-Za-z0-9_]{1,112}$');
     expect(procedureCreate).toContain("'ACTIVE'");
     expect(procedureCreate).not.toContain("SECURITY_TYPE = 'INVOKER'");
@@ -144,8 +165,118 @@ describe('CompanyDatabaseInitializer', () => {
     expect(endMock).toHaveBeenCalledOnce();
   });
 
+  it('skips triggers that already exist without relying on CREATE TRIGGER IF NOT EXISTS syntax', async () => {
+    queryMock.mockImplementation((sql: string, params?: string[]) => {
+      if (sql === 'SELECT DATABASE() AS database_name, @@lower_case_table_names AS lower_case_table_names') {
+        return Promise.resolve([[{ database_name: 'tenant_db', lower_case_table_names: 0 }], []]);
+      }
+      if (sql.includes('information_schema.TRIGGERS') && params?.[0] === 'trg_data_scopes_prevent_internal_delete') {
+        return Promise.resolve([[{ TRIGGER_NAME: params[0] }], []]);
+      }
+      return Promise.resolve([[], []]);
+    });
+
+    await new CompanyDatabaseInitializer().initialize({
+      database: 'tenant_db',
+      username: 'tenant_user',
+      password: 'tenant-password',
+      scopeCode: 'TENANT',
+      scopeName: 'Tenant Company',
+    });
+
+    const statements = queryMock.mock.calls.map(([sql]) => sql);
+    expect(statements.some((sql) => sql.includes('CREATE TRIGGER `trg_data_scopes_prevent_internal_delete`'))).toBe(false);
+    expect(statements.some((sql) => sql.includes('CREATE TRIGGER `trg_data_scopes_protect_internal`'))).toBe(true);
+  });
+
+  it('continues when MySQL refuses trigger creation because binary logging requires SUPER', async () => {
+    const databaseError = Object.assign(new Error('syntax error near CREATE TRIGGER'), {
+      code: 'ER_BINLOG_CREATE_ROUTINE_NEED_SUPER',
+      errno: 1419,
+      sqlState: '42000',
+      sqlMessage: 'You do not have the SUPER privilege and binary logging is enabled',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    queryMock.mockImplementation((sql: string) => {
+      if (sql === 'SELECT DATABASE() AS database_name, @@lower_case_table_names AS lower_case_table_names') {
+        return Promise.resolve([[{ database_name: 'tenant_db', lower_case_table_names: 0 }], []]);
+      }
+      if (sql.includes('CREATE TRIGGER')) {
+        return Promise.reject(databaseError);
+      }
+      return Promise.resolve([[], []]);
+    });
+
+    await expect(
+      new CompanyDatabaseInitializer().initialize({
+        database: 'tenant_db',
+        username: 'tenant_user',
+        password: 'tenant-password',
+        scopeCode: 'TENANT',
+        scopeName: 'Tenant Company',
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(queryMock.mock.calls.some(([sql]) => sql.includes('CALL `km_migration_seed_internal_data_scope`()'))).toBe(true);
+    expect(endMock).toHaveBeenCalledOnce();
+    warnSpy.mockRestore();
+  });
+
+  it('reports the migration and MySQL error when a non-optional migration statement fails', async () => {
+    const databaseError = Object.assign(new Error('table creation failed'), {
+      code: 'ER_PARSE_ERROR',
+      errno: 1064,
+      sqlState: '42000',
+      sqlMessage: 'table creation failed',
+    });
+    queryMock.mockImplementation((sql: string) => {
+      if (sql === 'SELECT DATABASE() AS database_name, @@lower_case_table_names AS lower_case_table_names') {
+        return Promise.resolve([[{ database_name: 'tenant_db', lower_case_table_names: 0 }], []]);
+      }
+      if (sql.includes('CREATE TABLE IF NOT EXISTS `data_scopes`')) {
+        return Promise.reject(databaseError);
+      }
+      return Promise.resolve([[], []]);
+    });
+
+    await expect(
+      new CompanyDatabaseInitializer().initialize({
+        database: 'tenant_db',
+        username: 'tenant_user',
+        password: 'tenant-password',
+        scopeCode: 'TENANT',
+        scopeName: 'Tenant Company',
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMPANY_DATABASE_MIGRATION_FAILED',
+      message: expect.stringContaining('01_Create_Data_Scopes.sql'),
+      context: {
+        migration: '01_Create_Data_Scopes.sql',
+        databaseErrorCode: 'ER_PARSE_ERROR',
+        databaseSqlState: '42000',
+      },
+    });
+    expect(endMock).toHaveBeenCalledOnce();
+  });
+
+  it('accepts database casing normalized by MySQL when lower_case_table_names is enabled', async () => {
+    queryMock.mockResolvedValueOnce([[{ database_name: 'capsula', lower_case_table_names: 1 }], []]);
+    const initializer = new CompanyDatabaseInitializer();
+
+    await expect(
+      initializer.initialize({
+        database: 'CAPSULA',
+        username: 'tenant_user',
+        password: 'tenant-password',
+        scopeCode: 'TENANT',
+        scopeName: 'Tenant Company',
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it('rejects a connection that selects a different database', async () => {
-    queryMock.mockResolvedValueOnce([[{ database_name: 'another_db' }], []]);
+    queryMock.mockResolvedValueOnce([[{ database_name: 'another_db', lower_case_table_names: 0 }], []]);
     const initializer = new CompanyDatabaseInitializer();
 
     await expect(
@@ -158,6 +289,7 @@ describe('CompanyDatabaseInitializer', () => {
       }),
     ).rejects.toMatchObject({
       code: 'COMPANY_DATABASE_INITIALIZATION_FAILED',
+      message: expect.stringContaining('DB_COMPANY_HOST y DB_COMPANY_PORT'),
     });
     expect(queryMock).toHaveBeenCalledOnce();
     expect(endMock).toHaveBeenCalledOnce();

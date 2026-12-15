@@ -4,7 +4,7 @@ import type { CreateDashboardDto, DashboardFiltersDto, DashboardResponseDto, Upd
 import { KindTechDatabaseRepository } from '../KindTechDatabaseRepository.js';
 import type { DashboardRepository } from './DashboardRepository.js';
 
-type DashboardRow = RowDataPacket & {
+export type DashboardRow = RowDataPacket & {
   id: number | string;
   guid: string;
   name: string;
@@ -61,7 +61,7 @@ function formatDate(value: Date | string | null): string | null {
   return date.toISOString();
 }
 
-function toDashboard(row: DashboardRow): DashboardResponseDto {
+export function toDashboard(row: DashboardRow): DashboardResponseDto {
   return {
     id: positiveSafeInteger(row.id, 'id'),
     guid: row.guid,

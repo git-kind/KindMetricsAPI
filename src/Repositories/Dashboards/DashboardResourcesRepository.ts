@@ -44,6 +44,37 @@ export class DashboardResourcesRepository {
     return rows.map(toResource);
   }
 
+  async listForDashboardId(company: CompanyContext, dashboardId: number) {
+    const rows = await this.database.queryRows<ResourceRow>(
+      company,
+      `SELECT r.id, r.guid, d.guid AS dashboard_guid, r.resource_type, r.resource_name,
+         r.description, r.definition, r.status, r.version, r.created_at, r.updated_at
+       FROM dashboard_resources r
+       JOIN dashboards d ON d.id = r.dashboard_id
+       WHERE r.dashboard_id = ?
+         AND r.resource_type IN ('TABLE', 'VIEW', 'PROCEDURE')
+       ORDER BY r.resource_type, r.resource_name`,
+      [dashboardId],
+    );
+    return rows.map(toResource);
+  }
+
+  async listAssignedToTabs(company: CompanyContext, dashboardGuid: string, type?: string, status?: string) {
+    const rows = await this.database.queryRows<ResourceRow>(
+      company,
+      `SELECT DISTINCT r.id, r.guid, d.guid AS dashboard_guid, r.resource_type, r.resource_name,
+         r.description, r.definition, r.status, r.version, r.created_at, r.updated_at
+       FROM dashboard_resources r
+       JOIN dashboards d ON d.id = r.dashboard_id
+       JOIN dashboard_tabs t ON t.dashboard_id = d.id
+       JOIN dashboard_tab_resources tr ON tr.tab_id = t.id AND tr.resource_id = r.id
+       WHERE d.guid = ? AND (? IS NULL OR r.resource_type = ?) AND (? IS NULL OR r.status = ?)
+       ORDER BY r.resource_type, r.resource_name`,
+      [dashboardGuid, type ?? null, type ?? null, status ?? null, status ?? null],
+    );
+    return rows.map(toResource);
+  }
+
   async get(company: CompanyContext, dashboardGuid: string, resourceGuid: string) {
     const rows = await this.database.queryRows<ResourceRow>(company, `${resourceSelect} WHERE d.guid = ? AND r.guid = ? LIMIT 1`, [
       dashboardGuid,

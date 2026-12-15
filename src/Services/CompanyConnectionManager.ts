@@ -127,6 +127,17 @@ export class CompanyConnectionManager {
     }
   }
 
+  async close(companyId: number): Promise<void> {
+    const pending = this.pending.get(companyId);
+    if (pending) {
+      await pending.promise;
+    }
+    const entry = this.pools.get(companyId);
+    if (entry) {
+      await this.closeEntry(companyId, entry);
+    }
+  }
+
   private resetIdleTimer(companyId: number, entry: PoolEntry): void {
     clearTimeout(entry.idleTimer);
     entry.idleTimer = setTimeout(() => {

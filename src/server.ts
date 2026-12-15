@@ -24,6 +24,16 @@ const port = Number(process.env.PORT ?? 3001);
 const urlHost = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host;
 const urlHostFormatted = urlHost.includes(':') ? `[${urlHost}]` : urlHost;
 const baseUrl = `http://${urlHostFormatted}:${port}`;
+
+async function isKindMetricsAlreadyRunning(): Promise<boolean> {
+  try {
+    const response = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2_000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 const app = await buildApp();
 app.log.info({
   databaseHost: process.env.MYSQL_HOST ?? '127.0.0.1',

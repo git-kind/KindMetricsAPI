@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AppError } from '../src/Errors/AppError.js';
 import type { CompanyContext } from '../src/Models/Common.js';
 import type { DashboardMetadataRepository } from '../src/Repositories/DashboardMetadataRepository.js';
 import type { DashboardPanelExecutionRepository } from '../src/Repositories/Dashboards/DashboardPanelExecutionRepository.js';
@@ -202,6 +203,39 @@ describe('Dashboard Panel execution', () => {
     expect(legacy.repository.execute).toHaveBeenCalledWith(company, 'sp_dash_AVG_Calls_Duration', [], 20);
   });
 
+  it('rejects a selected scope when a stale catalog scope is absent from the deployed procedure', async () => {
+    const { service, repository } = createService(
+      {
+        parametersSchema: {
+          schemaVersion: 1,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', required: true },
+            { name: 'p_scope_id', type: 'INTEGER', required: false },
+          ],
+        },
+        procedureParams: {
+          schemaVersion: 1,
+          parameters: [
+            { name: 'p_tenant', type: 'STRING', source: 'STATIC', value: 'All', required: true },
+          ],
+        },
+      },
+      [{ total_calls: 42n }],
+      [{ name: 'total_calls', type: 'INTEGER' }],
+      [{ name: 'p_tenant', type: 'STRING', mode: 'IN', ordinalPosition: 1 }],
+    );
+
+    await expect(
+      service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, panelGuid, 42),
+    ).rejects.toMatchObject({
+      code: 'COMPANY_DASHBOARD_PROCEDURE_SCOPE_PARAMETER_REQUIRED',
+      statusCode: 503,
+      message: expect.stringContaining('no coincide con su firma real'),
+    });
+    expect(repository.assertDataScopeAuthorized).not.toHaveBeenCalled();
+    expect(repository.execute).not.toHaveBeenCalled();
+  });
+
   it('does not execute a panel when the user is not authorized for its data scope', async () => {
     const { service, repository } = createService({
       parametersSchema: {
@@ -288,18 +322,90 @@ describe('Dashboard Panel execution', () => {
   });
 
   it('preserves database error metadata for safe server-side diagnostics', async () => {
-    const databaseError = Object.assign(new Error('Unknown column'), {
+    const databaseError = Object.assign(new Error("Unknown column 'duration_seconds' in 'field list'"), {
       code: 'ER_BAD_FIELD_ERROR',
       errno: 1054,
       sqlState: '42S22',
+      sqlMessage: "Unknown column 'duration_seconds' in 'field list'",
       databaseName: 'pozolito',
     });
     const { service, repository } = createService();
     vi.mocked(repository.execute).mockRejectedValue(databaseError);
 
     await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).rejects.toMatchObject({
-      code: 'DASHBOARD_PANEL_EXECUTION_FAILED',
+      code: 'COMPANY_DASHBOARD_RESOURCE_SCHEMA_MISMATCH',
       cause: databaseError,
+      message: expect.stringContaining('falta la columna duration_seconds'),
+      context: {
+        databaseError: {
+          missingColumn: 'duration_seconds',
+        },
+      },
+    });
+  });
+
+  it('preserves actionable errors already translated by the company database repository', async () => {
+    const { service, repository } = createService();
+    vi.mocked(repository.execute).mockRejectedValue(
+      new AppError('El usuario de la base de datos de la empresa no tiene permiso para ejecutar el procedimiento.', {
+        code: 'COMPANY_DASHBOARD_PROCEDURE_ACCESS_DENIED',
+        statusCode: 403,
+      }),
+    );
+
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).rejects.toMatchObject({
+      code: 'COMPANY_DASHBOARD_PROCEDURE_ACCESS_DENIED',
+      statusCode: 403,
+      message: expect.stringContaining('no tiene permiso'),
+    });
+  });
+
+  it('identifies when the tenant database account lacks procedure object permissions', async () => {
+    const { service, repository } = createService();
+    vi.mocked(repository.execute).mockRejectedValue(
+      Object.assign(new Error('SELECT command denied'), {
+        code: 'ER_TABLEACCESS_DENIED_ERROR',
+        errno: 1142,
+        sqlState: '42000',
+        databaseName: 'kor99',
+      }),
+    );
+
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).rejects.toMatchObject({
+      code: 'COMPANY_DASHBOARD_PROCEDURE_ACCESS_DENIED',
+      statusCode: 502,
+      message: expect.stringContaining('kor99'),
+      context: {
+        databaseError: {
+          code: 'ER_TABLEACCESS_DENIED_ERROR',
+          number: 1142,
+          sqlState: '42000',
+        },
+      },
+    });
+  });
+
+  it('identifies missing tenant resources instead of returning a generic procedure error', async () => {
+    const { service, repository } = createService();
+    vi.mocked(repository.execute).mockRejectedValue(
+      Object.assign(new Error("Table 'kor99.dashboard_calls' doesn't exist"), {
+        code: 'ER_NO_SUCH_TABLE',
+        errno: 1146,
+        sqlState: '42S02',
+        sqlMessage: "Table 'kor99.dashboard_calls' doesn't exist",
+        databaseName: 'kor99',
+      }),
+    );
+
+    await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid)).rejects.toMatchObject({
+      code: 'COMPANY_DASHBOARD_RESOURCE_MISSING',
+      message: expect.stringContaining('Restaura o aprovisiona ese objeto'),
+      context: {
+        databaseError: {
+          code: 'ER_NO_SUCH_TABLE',
+          missingTable: 'kor99.dashboard_calls',
+        },
+      },
     });
   });
 
@@ -352,7 +458,7 @@ describe('Dashboard Panel execution', () => {
     vi.mocked(repository.execute).mockRejectedValue(databaseError);
 
     await expect(service.execute(company, dashboardGuid, tabGuid, panelGuid, {}, userGuid, 'Teams Calls')).rejects.toMatchObject({
-      code: 'DASHBOARD_PANEL_EXECUTION_FAILED',
+      code: 'COMPANY_DASHBOARD_RESOURCE_MISSING',
       context: {
         panelName: 'Teams Calls',
         panelGuid,

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { dashboardResourcesController } from '../Controllers/DashboardResourcesController.js';
 import { authenticate, requireKindTechDashboardAdmin, resolveKindTechContext, resolveKindTechDashboardReadAccess } from '../Middleware/Security.js';
+import { requireCompanyDashboardAccess } from '../Middleware/CompanyDashboardAccess.js';
 import {
   createDashboardResourceSchema,
   dashboardResourceApiResponseSchema,
@@ -15,7 +16,7 @@ import {
   updateDashboardResourceSchema,
 } from '../Models/Dashboards/DashboardResourceDto.js';
 
-const read = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess] as const;
+const read = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess, requireCompanyDashboardAccess] as const;
 const write = [authenticate, resolveKindTechContext, requireKindTechDashboardAdmin] as const;
 const security = [{ bearerAuth: [] }];
 const tags = ['Dashboard Resources'];

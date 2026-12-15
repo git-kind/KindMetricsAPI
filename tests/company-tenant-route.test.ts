@@ -36,6 +36,7 @@ vi.mock('../src/Controllers/DashboardMetadataController.js', () => ({
 
 import { buildApp } from '../src/app.js';
 import { AppError } from '../src/Errors/AppError.js';
+import { companyDashboardAccessService } from '../src/Services/CompanyDashboardAccessService.js';
 
 const previousSecret = process.env.JWT_SECRET;
 const authorizedCompanyGuid = '123e4567-e89b-12d3-a456-426614174008';
@@ -78,6 +79,54 @@ afterEach(() => {
 });
 
 describe('Dashboard central database routing', () => {
+  it('enforces company dashboard access for platform admins when a company is selected', async () => {
+    const dashboardGuid = '123e4567-e89b-12d3-a456-426614174010';
+    const accessCheck = vi.spyOn(companyDashboardAccessService, 'hasDashboardAccessForCompanies').mockResolvedValue(false);
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'admin-guid', platformAdmin: true });
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/dashboards/${dashboardGuid}`,
+        headers: {
+          authorization: `Bearer ${token}`,
+          'x-company-code': 'AUTHORIZED',
+        },
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(accessCheck).toHaveBeenCalledWith([8], dashboardGuid);
+    } finally {
+      accessCheck.mockRestore();
+      await app.close();
+    }
+  });
+
+  it('does not bypass dashboard access checks for non-admin central dashboard routes', async () => {
+    const dashboardGuid = '123e4567-e89b-12d3-a456-426614174011';
+    const companyLookup = vi.spyOn(companyDashboardAccessService, 'listCompanyIdsForUser').mockResolvedValue([8]);
+    const accessCheck = vi.spyOn(companyDashboardAccessService, 'hasDashboardAccessForCompanies').mockResolvedValue(false);
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'visor-guid', platformAdmin: false });
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/dashboards/${dashboardGuid}/tabs`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(companyLookup).toHaveBeenCalledWith('visor-guid');
+      expect(accessCheck).toHaveBeenCalledWith([8], dashboardGuid);
+    } finally {
+      companyLookup.mockRestore();
+      accessCheck.mockRestore();
+      await app.close();
+    }
+  });
+
   it('continues through company authorization into the metadata handler', async () => {
     const app = await buildApp();
 

@@ -3,6 +3,7 @@ import type { CreateDashboardDto, DashboardFiltersDto, UpdateDashboardDto } from
 import type { DashboardRepository } from '../Repositories/Dashboards/DashboardRepository.js';
 import { MySqlDashboardRepository } from '../Repositories/Dashboards/MySqlDashboardRepository.js';
 import { actorId as resolveActorId } from '../Repositories/StoredProcedures/ActorRepository.js';
+import { companyDashboardAccessRepository } from '../Repositories/CompanyDashboardAccessRepository.js';
 
 export class DashboardsService {
   constructor(private readonly repository: DashboardRepository = new MySqlDashboardRepository()) {}
@@ -10,6 +11,16 @@ export class DashboardsService {
   list(filters: DashboardFiltersDto, canManage: boolean) {
     const effectiveFilters = canManage ? filters : { ...filters, status: 'ACTIVE' as const };
     return this.repository.list(effectiveFilters, canManage);
+  }
+
+  listForUser(filters: DashboardFiltersDto, canManage: boolean, userGuid: string) {
+    const effectiveFilters = canManage ? filters : { ...filters, status: 'ACTIVE' as const };
+    return companyDashboardAccessRepository.listDashboardsForUser(userGuid, effectiveFilters, canManage);
+  }
+
+  listForCompany(filters: DashboardFiltersDto, canManage: boolean, companyId: number) {
+    const effectiveFilters = canManage ? filters : { ...filters, status: 'ACTIVE' as const };
+    return companyDashboardAccessRepository.listDashboardsForCompany(companyId, effectiveFilters, canManage);
   }
 
   async get(guid: string, canManage: boolean) {

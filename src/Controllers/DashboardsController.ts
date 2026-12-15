@@ -29,7 +29,13 @@ export class DashboardsController {
     if (!filters.success) {
       return reply.code(400).send(buildErrorResponse('Existen errores de validación.', validationErrors(filters.error), request.id));
     }
-    const result = await service.list(filters.data, request.dashboardCanManage ?? false);
+    const canManage = request.dashboardCanManage ?? false;
+    const result =
+      request.company && request.company.id > 0
+        ? await service.listForCompany(filters.data, canManage, request.company.id)
+        : request.principal?.platformAdmin
+          ? await service.list(filters.data, canManage)
+          : await service.listForUser(filters.data, canManage, request.principal!.sub);
     return reply
       .code(200)
       .send(

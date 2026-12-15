@@ -1,4 +1,5 @@
 import {
+  createAndProvisionCompany,
   createCompany,
   deactivateCompany,
   getCompanyById,
@@ -37,6 +38,10 @@ export class CompanyManagementService {
 
   create(input: Parameters<typeof createCompany>[0]) {
     return createCompany(input);
+  }
+
+  createAndProvision(input: Parameters<typeof createAndProvisionCompany>[0]) {
+    return createAndProvisionCompany(input);
   }
 
   update(id: number, input: Parameters<typeof updateCompany>[1]) {

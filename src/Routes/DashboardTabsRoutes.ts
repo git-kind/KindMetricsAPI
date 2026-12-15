@@ -6,6 +6,7 @@ import {
   resolveKindTechContext,
   resolveKindTechDashboardReadAccess,
 } from '../Middleware/Security.js';
+import { requireCompanyDashboardAccess } from '../Middleware/CompanyDashboardAccess.js';
 import {
   createDashboardTabSchema,
   dashboardTabListQuerySchema,
@@ -18,7 +19,7 @@ import {
   updateDashboardTabSchema,
 } from '../Models/Dashboards/DashboardTabDto.js';
 
-const read = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess] as const;
+const read = [authenticate, resolveKindTechContext, resolveKindTechDashboardReadAccess, requireCompanyDashboardAccess] as const;
 const write = [authenticate, resolveKindTechContext, requireKindTechDashboardAdmin] as const;
 const security = [{ bearerAuth: [] }];
 const tags = ['Dashboard Tabs'];

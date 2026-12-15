@@ -24,12 +24,26 @@ export const provisionCompanyDatabaseSchema = z
     database_name: z
       .string()
       .trim()
-      .min(1)
-      .max(64)
-      .regex(/^[A-Za-z0-9_$-]+$/),
-    database_user: z.string().trim().min(1).max(32),
-    database_password: z.string().min(1).max(512),
+      .min(1, 'El nombre de la base de datos es obligatorio.')
+      .max(64, 'El nombre de la base de datos no puede superar 64 caracteres.')
+      .regex(
+        /^[A-Za-z0-9_$-]+$/,
+        'El nombre de la base de datos solo puede contener letras, números, guion, guion bajo o signo de dólar; no se permiten espacios.',
+      ),
+    database_user: z
+      .string()
+      .trim()
+      .min(1, 'El usuario de base de datos es obligatorio.')
+      .max(32, 'El usuario de base de datos no puede superar 32 caracteres.'),
+    database_password: z
+      .string()
+      .min(1, 'La contraseña de base de datos es obligatoria.')
+      .max(512, 'La contraseña de base de datos no puede superar 512 caracteres.'),
   })
+  .strict();
+
+export const createAndProvisionCompanySchema = createCompanySchema
+  .extend(provisionCompanyDatabaseSchema.shape)
   .strict();
 
 export const updateCompanySchema = z

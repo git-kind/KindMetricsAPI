@@ -71,6 +71,10 @@ function databaseErrorFromError(error: unknown): Record<string, string | number>
       const missingTable = candidate.sqlMessage.match(/Table '([^']+)' doesn't exist/i)?.[1];
       if (missingTable) details.missingTable = missingTable;
     }
+    if (candidate.code === 'ER_BAD_FIELD_ERROR' && typeof candidate.sqlMessage === 'string') {
+      const missingColumn = candidate.sqlMessage.match(/Unknown column '([^']+)'/i)?.[1];
+      if (missingColumn) details.missingColumn = missingColumn;
+    }
     current = candidate.cause;
   }
   return Object.keys(details).length ? details : undefined;
@@ -166,7 +170,19 @@ export class DashboardPanelExecutionService {
       });
     }
     let dataScopeParameters = contract.data.parameters.filter((parameter) => parameter.name.toLowerCase() === 'p_scope_id');
+    const catalogHasScope = dataScopeParameters.length === 1;
     const dashboardParameters = contract.data.parameters.filter((parameter) => parameter.name.toLowerCase() !== 'p_scope_id');
+
+    // The catalog can retain p_scope_id after a procedure is changed in the tenant database.
+    // Always reconcile that optional parameter against the live procedure signature before building arguments.
+    const discovered = await this.metadataRepository.inspectProcedure(company, config.procedureName);
+    const actualParameters = discovered?.parameters ?? [];
+    const actualScopeParameters = actualParameters.filter((parameter) => parameter.name.toLowerCase() === 'p_scope_id');
+
+    if (catalogHasScope && discovered?.executable === true && actualScopeParameters.length === 0) {
+      dataScopeParameters = [];
+    }
+
     const mappedByName = new Map(mapping.data.parameters.map((parameter) => [parameter.name, parameter]));
     const dataScopeMapped = mapping.data.parameters.some((parameter) => parameter.name.toLowerCase() === 'p_scope_id');
     if (
@@ -182,9 +198,6 @@ export class DashboardPanelExecutionService {
       });
     }
     if (dataScopeId != null && dataScopeParameters.length === 0) {
-      const discovered = await this.metadataRepository.inspectProcedure(company, config.procedureName);
-      const actualParameters = discovered?.parameters ?? [];
-      const actualScopeParameters = actualParameters.filter((parameter) => parameter.name.toLowerCase() === 'p_scope_id');
       const actualDashboardParameters = actualParameters.filter((parameter) => parameter.name.toLowerCase() !== 'p_scope_id');
       const signatureMatches =
         discovered?.executable === true &&
@@ -197,7 +210,7 @@ export class DashboardPanelExecutionService {
         );
       if (!signatureMatches) {
         throw new AppError(
-          `El contrato del procedimiento ${config.procedureName} para la empresa ${company.code} no coincide con su firma real. Sincroniza el catálogo de procedimientos de Dashboards y verifica que p_scope_id sea el último parámetro IN de tipo BIGINT.`,
+          `El contrato del procedimiento ${config.procedureName} para la empresa ${company.code} no coincide con su firma real. Actualiza el procedimiento en la base de la empresa para aceptar y aplicar p_scope_id como último parámetro de entrada; el panel no se ejecutó para evitar mezclar datos de resellers.`,
           {
             statusCode: 503,
             code: 'COMPANY_DASHBOARD_PROCEDURE_SCOPE_PARAMETER_REQUIRED',
@@ -211,7 +224,7 @@ export class DashboardPanelExecutionService {
           },
         );
       }
-      dataScopeParameters = actualScopeParameters;
+      dataScopeParameters = actualScopeParameters.map((parameter) => ({ ...parameter, required: false }));
     }
     const allowedFilters = new Set(
       mapping.data.parameters.filter((parameter) => parameter.source === 'DASHBOARD_FILTER').map((parameter) => parameter.filter!),
@@ -285,6 +298,7 @@ export class DashboardPanelExecutionService {
       try {
         execution = await this.repository.execute(company, config.procedureName, parameters, timeoutSeconds);
       } catch (error) {
+        if (error instanceof AppError) throw error;
         const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
         if (code === 'ER_SP_WRONG_NO_OF_ARGS') {
           throw new AppError(
@@ -308,23 +322,53 @@ export class DashboardPanelExecutionService {
         }
         const timedOut = code.includes('TIMEOUT') || code.includes('ETIMEDOUT');
         const databaseError = databaseErrorFromError(error);
-        throw new AppError(
-          timedOut ? 'La ejecución del Panel excedió el tiempo permitido.' : 'No fue posible ejecutar el procedimiento autorizado del Panel.',
-          {
-            statusCode: timedOut ? 504 : 502,
-            code: timedOut ? 'DASHBOARD_PANEL_TIMEOUT' : 'DASHBOARD_PANEL_EXECUTION_FAILED',
-            cause: error,
-            context: {
-              panelName,
-              panelGuid,
-              procedureName: config.procedureName,
-              database: databaseNameFromError(error) ?? null,
-              databaseUser: databaseUserFromError(error) ?? null,
-              parameters: diagnosticParameters,
-              ...(databaseError ? { databaseError } : {}),
-            },
+        const permissionDenied = [
+          'ER_PROCACCESS_DENIED_ERROR',
+          'ER_DBACCESS_DENIED_ERROR',
+          'ER_TABLEACCESS_DENIED_ERROR',
+          'ER_COLUMNACCESS_DENIED_ERROR',
+          'ER_SPECIFIC_ACCESS_DENIED_ERROR',
+        ].includes(code);
+        const procedureMissing = code === 'ER_SP_DOES_NOT_EXIST';
+        const missingTable = code === 'ER_NO_SUCH_TABLE';
+        const missingColumn = code === 'ER_BAD_FIELD_ERROR';
+        const databaseName = databaseNameFromError(error) ?? company.code;
+        const missingColumnName = databaseError?.missingColumn;
+        const message = timedOut
+          ? 'La ejecución del Panel excedió el tiempo permitido.'
+          : permissionDenied
+            ? `La cuenta de conexión de la base ${databaseName} no tiene permisos para ejecutar ${config.procedureName} o consultar alguno de sus objetos.`
+            : procedureMissing
+              ? `El procedimiento ${config.procedureName} no existe en la base ${databaseName}. Sincroniza los elementos del Dashboard.`
+              : missingTable
+                ? `La tabla o vista ${databaseError?.missingTable ?? 'requerida'} usada por ${config.procedureName} no existe en la base ${databaseName}. Restaura o aprovisiona ese objeto en la base de la empresa antes de volver a ejecutar. La migración de scopes no crea tablas de origen.`
+                : missingColumn
+                  ? `La estructura de una tabla usada por ${config.procedureName} no coincide con la requerida en la base ${databaseName}${typeof missingColumnName === 'string' ? `; falta la columna ${missingColumnName}.` : '.'}`
+                  : `No fue posible ejecutar ${config.procedureName} en la base ${databaseName}${code ? ` (MySQL: ${code})` : ''}.`;
+        throw new AppError(message, {
+          statusCode: timedOut ? 504 : 502,
+          code: timedOut
+            ? 'DASHBOARD_PANEL_TIMEOUT'
+            : permissionDenied
+              ? 'COMPANY_DASHBOARD_PROCEDURE_ACCESS_DENIED'
+              : procedureMissing
+                ? 'COMPANY_DASHBOARD_PROCEDURE_NOT_FOUND'
+                : missingTable
+                  ? 'COMPANY_DASHBOARD_RESOURCE_MISSING'
+                  : missingColumn
+                    ? 'COMPANY_DASHBOARD_RESOURCE_SCHEMA_MISMATCH'
+                    : 'DASHBOARD_PANEL_EXECUTION_FAILED',
+          cause: error,
+          context: {
+            panelName,
+            panelGuid,
+            procedureName: config.procedureName,
+            database: databaseNameFromError(error) ?? null,
+            databaseUser: databaseUserFromError(error) ?? null,
+            parameters: diagnosticParameters,
+            ...(databaseError ? { databaseError } : {}),
           },
-        );
+        });
       }
       const sets = execution.resultSets ?? [];
       if (sets.length > 1) {

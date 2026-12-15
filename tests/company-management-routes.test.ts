@@ -6,6 +6,7 @@ const serviceMocks = vi.hoisted(() => ({
   listForUser: vi.fn(),
   getById: vi.fn(),
   getByIdForUser: vi.fn(),
+  createAndProvision: vi.fn(),
 }));
 
 vi.mock('../src/Services/CompanyManagementService.js', () => ({
@@ -15,6 +16,7 @@ vi.mock('../src/Services/CompanyManagementService.js', () => ({
     listForUser = serviceMocks.listForUser;
     getById = serviceMocks.getById;
     getByIdForUser = serviceMocks.getByIdForUser;
+    createAndProvision = serviceMocks.createAndProvision;
   },
 }));
 
@@ -118,6 +120,51 @@ describe('Company management routes', () => {
     }
   });
 
+  it('creates and provisions a company through one request', async () => {
+    serviceMocks.createAndProvision.mockResolvedValue({
+      id: 8,
+      guid: 'c7d4a114-40f8-4a19-90f2-8ad590baf3a9',
+      name: 'Empresa',
+      code: 'EMP',
+      razon_social: 'Empresa S.A.',
+      rfc: null,
+      direccion: null,
+      telefono: null,
+      created_at: new Date('2026-10-22T00:00:00.000Z').toISOString(),
+      reseller_count: 0,
+      estado: 'activo',
+    });
+    const app = await buildApp();
+
+    try {
+      const token = app.jwt.sign({ sub: 'admin-user-guid', platformAdmin: false });
+      const payload = {
+        name: 'Empresa',
+        code: 'EMP',
+        razon_social: 'Empresa S.A.',
+        database_name: 'empresa_01',
+        database_user: 'empresa_user',
+        database_password: 'password',
+      };
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/companies/management/provision',
+        headers: { authorization: `Bearer ${token}` },
+        payload,
+      });
+
+      expect(response.statusCode).toBe(201);
+      expect(serviceMocks.createAndProvision).toHaveBeenCalledWith({
+        ...payload,
+        rfc: null,
+        direccion: null,
+        telefono: null,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('documents the error responses returned by company management operations', async () => {
     process.env.JWT_SECRET = 'test-secret-with-more-than-32-bytes';
     const app = await buildApp();
@@ -130,6 +177,8 @@ describe('Company management routes', () => {
       expect(paths['/api/v1/companies/management'].post.responses['422']).toBeDefined();
       expect(paths['/api/v1/companies/management'].post.responses['503']).toBeDefined();
       expect(paths['/api/v1/companies/management'].post.requestBody).toBeDefined();
+      expect(paths['/api/v1/companies/management/provision'].post.responses['503']).toBeDefined();
+      expect(paths['/api/v1/companies/management/provision'].post.requestBody).toBeDefined();
       expect(paths['/api/v1/companies/management/{id}/database'].post.responses['201']).toBeDefined();
       expect(paths['/api/v1/companies/management/{id}/database'].post.requestBody).toBeDefined();
       expect(paths['/api/v1/companies/management/{id}'].put.responses['422']).toBeDefined();

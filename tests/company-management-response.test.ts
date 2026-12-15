@@ -35,6 +35,14 @@ describe('company management response schema', () => {
         database_name: 'nombre-con-caracter-invalido!',
       }).success,
     ).toBe(false);
+    const invalidDatabaseName = provisionCompanyDatabaseSchema.safeParse({
+      ...database,
+      database_name: 'THE KING OF FIGHTERS',
+    });
+    expect(invalidDatabaseName.success).toBe(false);
+    if (!invalidDatabaseName.success) {
+      expect(invalidDatabaseName.error.issues[0]?.message).toContain('no se permiten espacios');
+    }
     expect(
       provisionCompanyDatabaseSchema.safeParse({
         ...database,

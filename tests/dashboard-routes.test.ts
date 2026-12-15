@@ -19,22 +19,22 @@ describe('Dashboard routes', () => {
       const openapi = document.json();
       expect(openapi.paths['/api/v1/dashboards']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboards/{guid}/duplicate']).toBeDefined();
+      expect(openapi.paths['/api/v1/dashboards/assign-all'].post).toBeDefined();
+      expect(openapi.paths['/api/v1/dashboards/assign-all'].post.security).toEqual([{ bearerAuth: [], companyCode: [] }]);
+      expect(openapi.paths['/api/v1/dashboards/{guid}/assign'].post).toBeDefined();
+      expect(openapi.paths['/api/v1/dashboards/{guid}/assign'].post.security).toEqual([{ bearerAuth: [], companyCode: [] }]);
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs/{tabGuid}/panels']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs/{tabGuid}/panels/{panelGuid}/execute']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs/{tabGuid}/panels/layout']).toBeDefined();
       expect(openapi.paths['/api/v1/dashboard-procedures'].get).toBeDefined();
-      expect(openapi.paths['/api/v1/dashboard-procedures'].get.security).toEqual([
-        { bearerAuth: [], companyCode: [] },
-      ]);
+      expect(openapi.paths['/api/v1/dashboard-procedures'].get.security).toEqual([{ bearerAuth: [], companyCode: [] }]);
       expect(openapi.paths['/api/v1/dashboard-procedures/{guid}'].patch).toBeDefined();
       expect(openapi.paths['/api/v1/dashboard-metadata/schema'].get).toBeDefined();
       expect(openapi.paths['/api/v1/dashboard-metadata/procedures'].get).toBeDefined();
       expect(openapi.paths['/api/v1/dashboard-metadata/procedures/validate'].post).toBeDefined();
       expect(openapi.paths['/api/v1/dashboard-metadata/procedures/preview'].post).toBeDefined();
-      expect(openapi.paths['/api/v1/dashboard-metadata/procedures'].get.security).toEqual([
-        { bearerAuth: [], companyCode: [] },
-      ]);
+      expect(openapi.paths['/api/v1/dashboard-metadata/procedures'].get.security).toEqual([{ bearerAuth: [], companyCode: [] }]);
       expect(openapi.paths['/api/v1/dashboards/{dashboardGuid}/tabs/{tabGuid}/panels/{panelGuid}/execute'].post.security).toEqual([
         { bearerAuth: [], companyCode: [] },
       ]);
@@ -45,6 +45,11 @@ describe('Dashboard routes', () => {
 
       const unauthenticated = await app.inject({ method: 'GET', url: '/api/v1/dashboards' });
       expect(unauthenticated.statusCode).toBe(401);
+      const unauthenticatedAssignment = await app.inject({
+        method: 'POST',
+        url: '/api/v1/dashboards/af08f507-6e45-48eb-9dbb-07e5632fa8bb/assign',
+      });
+      expect(unauthenticatedAssignment.statusCode).toBe(401);
     } finally {
       await app.close();
     }

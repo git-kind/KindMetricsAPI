@@ -101,11 +101,12 @@ export class DashboardPanelExecutionRepository {
     try {
       const access = await this.dataScopesRepository.getUserResellerAccess(company, dataScopeId, userGuid);
       if (access.configured) {
-        if (access.allowed) return;
-        throw new AppError('El usuario no tiene acceso al reseller seleccionado.', {
-          statusCode: 403,
-          code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
-        });
+        if (!access.allowed) {
+          throw new AppError('El usuario no tiene acceso al reseller seleccionado.', {
+            statusCode: 403,
+            code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
+          });
+        }
       }
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -114,44 +115,6 @@ export class DashboardPanelExecutionRepository {
         if (migrationError) throw migrationError;
       }
       throw error;
-    }
-
-    let rows: RowDataPacket[];
-    try {
-      rows = await this.companyDatabase.queryRows<RowDataPacket>(
-        company,
-        `SELECT ds.id
-         FROM data_scopes AS ds
-         LEFT JOIN user_data_scope_access AS usa
-           ON usa.data_scope_id = ds.id
-          AND usa.user_guid = ?
-          AND usa.status = 'ACTIVE'
-         WHERE ds.id = ?
-           AND ds.status = 'ACTIVE'
-           AND (
-             ds.type = 'INTERNAL'
-             OR (ds.type = 'RESELLER' AND usa.user_guid IS NOT NULL)
-           )
-         LIMIT 1`,
-        [userGuid, dataScopeId],
-      );
-    } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-      if (code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR') {
-        throw new AppError('La base de datos de la empresa requiere las migraciones de Data Scopes.', {
-          statusCode: 503,
-          code: 'COMPANY_DATA_SCOPE_MIGRATION_REQUIRED',
-          cause: error,
-        });
-      }
-      throw error;
-    }
-
-    if (rows.length === 0) {
-      throw new AppError('El usuario no tiene acceso al ámbito de datos solicitado.', {
-        statusCode: 403,
-        code: 'DASHBOARD_DATA_SCOPE_FORBIDDEN',
-      });
     }
   }
 
