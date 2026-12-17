@@ -82,6 +82,21 @@ function toDashboard(row: DashboardRow): DashboardResponseDto {
 
 function translatePersistenceError(error: unknown): never {
   const message = error && typeof error === 'object' && 'sqlMessage' in error && typeof error.sqlMessage === 'string' ? error.sqlMessage : '';
+  const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const errorNumber = error && typeof error === 'object' && 'errno' in error ? error.errno : undefined;
+  if (
+    (errorCode === 'ER_NO_DEFAULT_FOR_FIELD' || errorNumber === 1364) &&
+    message.includes("Field 'id' doesn't have a default value")
+  ) {
+    throw new AppError(
+      'La tabla dashboards requiere la migración 0031-dashboard-id-auto-increment.sql en la base central KindMetrics.',
+      {
+        statusCode: 503,
+        code: 'DASHBOARD_ID_MIGRATION_REQUIRED',
+        cause: error,
+      },
+    );
+  }
   if (message.includes('DASHBOARD_VERSION_CONFLICT')) {
     throw new AppError('El Dashboard fue modificado por otra operación. Recarga el recurso e inténtalo de nuevo.', {
       statusCode: 409,
