@@ -478,7 +478,7 @@ function normalizedViewDdl(resource: DashboardResource, definition: ResourceDefi
   const sql = stripTerminatingSemicolon(definition.sql);
   if (sql.includes(';')) throw invalidDefinition(resource);
   const match = sql.match(
-    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+((?:`[^`]+`|[A-Za-z][A-Za-z0-9_$]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z][A-Za-z0-9_$]*))?)\s+AS\s+([\s\S]+)$/i,
+    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:ALGORITHM\s*=\s*(?:UNDEFINED|MERGE|TEMPTABLE)\s+)?(?:DEFINER\s*=\s*(?:`[^`]*`@`[^`]*`|'[^']*'@'[^']*'|[^\s]+)\s+)?(?:SQL\s+SECURITY\s+(?:DEFINER|INVOKER)\s+)?VIEW\s+((?:`[^`]+`|[A-Za-z][A-Za-z0-9_$]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z][A-Za-z0-9_$]*))?)\s+AS\s+([\s\S]+)$/i,
   );
   if (!match?.[1] || !match[2] || !/^(?:SELECT|WITH)\b/i.test(match[2].trim())) {
     throw invalidDefinition(resource);

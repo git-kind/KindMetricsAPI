@@ -4,7 +4,6 @@ import { AppError } from '../Errors/AppError.js';
 import type { CompanyDashboardSummary } from '../Models/CompanyDashboards/CompanyDashboardDto.js';
 import { actorId } from '../Repositories/StoredProcedures/ActorRepository.js';
 import { companyDashboardAccessRepository, type CompanyDashboardAccessRepository } from '../Repositories/CompanyDashboardAccessRepository.js';
-import { dashboardAssignmentService, type DashboardAssignmentResult } from './DashboardAssignmentService.js';
 
 type CompanyRow = RowDataPacket & {
   id: number | string;
@@ -17,10 +16,6 @@ type CompanyRow = RowDataPacket & {
 export class CompanyDashboardAccessService {
   constructor(
     private readonly repository: CompanyDashboardAccessRepository = companyDashboardAccessRepository,
-    private readonly assignDashboardResources: (
-      company: { id: number; guid: string; code: string },
-      dashboardGuid: string,
-    ) => Promise<DashboardAssignmentResult> = dashboardAssignmentService.assign.bind(dashboardAssignmentService),
   ) {}
 
   async list(companyId: number, search?: string): Promise<CompanyDashboardSummary[]> {
@@ -38,14 +33,6 @@ export class CompanyDashboardAccessService {
       });
     }
 
-    const assignment = await this.assignDashboardResources({ id: Number(company.id), guid: company.guid, code: company.code }, dashboard.guid);
-    if (assignment.failures.length > 0) {
-      throw new AppError('No se otorgó acceso al Dashboard porque algunos recursos no pudieron aprovisionarse en la empresa.', {
-        statusCode: 503,
-        code: 'COMPANY_DASHBOARD_RESOURCES_PROVISION_FAILED',
-        context: { companyId, dashboardGuid: dashboard.guid, failures: assignment.failures },
-      });
-    }
     const actor = await actorId(userGuid);
     await this.repository.withTransaction((connection) => this.repository.grant(connection, companyId, dashboardId, actor));
 

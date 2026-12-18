@@ -15,7 +15,7 @@ export type DashboardRow = RowDataPacket & {
   refresh_interval_seconds: number | string;
   status: 'ACTIVE' | 'INACTIVE';
   version: number | string;
-  created_at: Date | string;
+  created_at: Date | string | null;
   created_by: number | string;
   updated_at: Date | string | null;
   updated_by: number | string | null;
@@ -73,7 +73,10 @@ export function toDashboard(row: DashboardRow): DashboardResponseDto {
     refreshIntervalSeconds: positiveSafeInteger(row.refresh_interval_seconds, 'refresh_interval_seconds'),
     status: row.status,
     version: positiveSafeInteger(row.version, 'version'),
-    createdAt: formatDate(row.created_at)!,
+    createdAt:
+      formatDate(row.created_at) ??
+      formatDate(row.updated_at) ??
+      new Date().toISOString(),
     createdBy: positiveSafeInteger(row.created_by, 'created_by'),
     updatedAt: formatDate(row.updated_at),
     updatedBy: row.updated_by === null ? null : positiveSafeInteger(row.updated_by, 'updated_by'),

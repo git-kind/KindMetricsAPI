@@ -62,6 +62,12 @@ function translateCompanyDatabaseError(error: unknown): never {
 }
 
 function addDatabaseDetailsToError(error: unknown, databaseName: string | undefined, databaseUser: string | undefined): Error {
+  if (error instanceof AppError) {
+    if (databaseName) Object.assign(error, { databaseName });
+    if (databaseUser) Object.assign(error, { databaseUser });
+    return error;
+  }
+
   const source =
     error && typeof error === 'object'
       ? (error as {
@@ -188,10 +194,14 @@ async function ensureTenantDashboardResources(company: CompanyContext, tenantPoo
 
     provisionedDashboardResources.add(company.id);
   } catch (error) {
+    const appError = error instanceof AppError ? error : undefined;
     console.warn('No fue posible sincronizar automáticamente los recursos del Dashboard en la empresa.', {
       companyId: company.id,
       companyCode: company.code,
-      error: error && typeof error === 'object' && 'code' in error ? error.code : String(error),
+      errorCode: appError?.code ?? (error && typeof error === 'object' && 'code' in error ? error.code : String(error)),
+      errorMessage: appError?.message ?? (error instanceof Error ? error.message : String(error)),
+      failures: appError?.context?.failures,
+      cause: appError?.cause,
     });
     throw error;
   } finally {
